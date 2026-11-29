@@ -4393,13 +4393,14 @@ async def test_obs_v1_05_live_isolated_evaluation_worker_and_artifacts(
     base_receipt = tmp_path / "base_receipt.json"
     obs_dir = tmp_path / "obs_pub"
     obs_receipt = tmp_path / "obs_receipt.json"
-    evaluation_artifacts_mod.publish_artifacts(
-        base_bundle,
-        base_dir,
-        base_receipt,
-        expected_config_sha256=dev_cfg_sha,
-        expected_raw_sha256=dev_raw_sha,
-    )
+    if os.name == "nt":
+        evaluation_artifacts_mod.publish_artifacts(
+            base_bundle,
+            base_dir,
+            base_receipt,
+            expected_config_sha256=dev_cfg_sha,
+            expected_raw_sha256=dev_raw_sha,
+        )
 
     col_10c = CorrelationObservabilityCollector(
         sync_sink=_RaisingSyncSink(),
@@ -4417,34 +4418,87 @@ async def test_obs_v1_05_live_isolated_evaluation_worker_and_artifacts(
             observability=col_10c,
             code_revision=PINNED_CODE_REVISION,
         )
-        evaluation_artifacts_mod.publish_artifacts(
-            obs_bundle,
-            obs_dir,
-            obs_receipt,
-            expected_config_sha256=dev_cfg_sha,
-            expected_raw_sha256=dev_raw_sha,
-            observability=col_10c,
-            code_revision=PINNED_CODE_REVISION,
-        )
-        assert _stage_counts(col_10c)["evaluation"] == {
-            "success_ops": 2,
-            "failure_ops": 0,
-            "failure_records": 0,
-        }
-        assert col_10c.summary().total_operations_recorded == 2
-        assert col_10c.summary().total_failures_recorded == 0
-        # Every published artifact file is byte-identical to observability=None
-        base_files = sorted(
-            p.relative_to(base_dir).as_posix()
-            for p in base_dir.rglob("*")
-            if p.is_file()
-        )
-        obs_files = sorted(
-            p.relative_to(obs_dir).as_posix() for p in obs_dir.rglob("*") if p.is_file()
-        )
-        assert obs_files == base_files and len(obs_files) == 10
-        for fname in base_files:
-            assert (obs_dir / fname).read_bytes() == (base_dir / fname).read_bytes()
+        # Rendering and complete artifact-byte verification are portable.
+        assert obs_bundle == base_bundle and len(obs_bundle) == 10
+        if os.name == "nt":
+            evaluation_artifacts_mod.publish_artifacts(
+                obs_bundle,
+                obs_dir,
+                obs_receipt,
+                expected_config_sha256=dev_cfg_sha,
+                expected_raw_sha256=dev_raw_sha,
+                observability=col_10c,
+                code_revision=PINNED_CODE_REVISION,
+            )
+            assert _stage_counts(col_10c)["evaluation"] == {
+                "success_ops": 2,
+                "failure_ops": 0,
+                "failure_records": 0,
+            }
+            assert col_10c.summary().total_operations_recorded == 2
+            assert col_10c.summary().total_failures_recorded == 0
+            # Every published artifact file is byte-identical to observability=None
+            base_files = sorted(
+                p.relative_to(base_dir).as_posix()
+                for p in base_dir.rglob("*")
+                if p.is_file()
+            )
+            obs_files = sorted(
+                p.relative_to(obs_dir).as_posix()
+                for p in obs_dir.rglob("*")
+                if p.is_file()
+            )
+            assert obs_files == base_files and len(obs_files) == 10
+            for fname in base_files:
+                assert (obs_dir / fname).read_bytes() == (base_dir / fname).read_bytes()
+            publication_outcome = "PUBLISHED_NATIVE_WINDOWS"
+        else:
+            # The native atomic-publication guard is part of the contract, not
+            # a skipped test. Linux must reject before any filesystem write and
+            # preserve the exact error under failing evidence sinks.
+            before_entries = sorted(p.name for p in tmp_path.iterdir())
+            with pytest.raises(
+                evaluation_mod.EvaluationContractError,
+                match="Publication requires native Windows",
+            ) as baseline_error:
+                evaluation_artifacts_mod.publish_artifacts(
+                    base_bundle,
+                    base_dir,
+                    base_receipt,
+                    expected_config_sha256=dev_cfg_sha,
+                    expected_raw_sha256=dev_raw_sha,
+                )
+            with pytest.raises(
+                evaluation_mod.EvaluationContractError
+            ) as observed_error:
+                evaluation_artifacts_mod.publish_artifacts(
+                    obs_bundle,
+                    obs_dir,
+                    obs_receipt,
+                    expected_config_sha256=dev_cfg_sha,
+                    expected_raw_sha256=dev_raw_sha,
+                    observability=col_10c,
+                    code_revision=PINNED_CODE_REVISION,
+                )
+            assert observed_error.type is baseline_error.type
+            assert str(observed_error.value) == str(baseline_error.value)
+            assert not any(
+                p.exists() for p in (base_dir, base_receipt, obs_dir, obs_receipt)
+            )
+            assert sorted(p.name for p in tmp_path.iterdir()) == before_entries
+            assert _stage_counts(col_10c)["evaluation"] == {
+                "success_ops": 1,
+                "failure_ops": 1,
+                "failure_records": 1,
+            }
+            (failure,) = col_10c.snapshot_failures()
+            assert failure.category is CorrelationFailureCategory.EVALUATION_FAILURE
+            assert failure.failure_type == "EvaluationContractError"
+            assert (
+                col_10c.snapshot_operations()[1].context.execution_mode
+                is ExecutionMode.EVALUATION_PUBLICATION
+            )
+            publication_outcome = "REJECTED_UNSUPPORTED_PLATFORM_BEFORE_WRITE"
         _assert_records_bounded_and_sanitized(col_10c)
         obs_v1_env.record_collector_coverage(col_10c)
     finally:
@@ -4482,7 +4536,12 @@ async def test_obs_v1_05_live_isolated_evaluation_worker_and_artifacts(
         "obs_fix_10a_semantic_sha256": base_sem_sha,
         "obs_fix_10a_worker_silent": True,
         "obs_fix_10b_capacity_rejected_evaluation_failure": True,
-        "obs_fix_10c_render_publish_10_artifacts_identical": True,
+        "obs_fix_10c_render_10_artifacts_identical": obs_bundle == base_bundle
+        and len(obs_bundle) == 10,
+        "obs_fix_10c_render_publish_10_artifacts_identical": publication_outcome
+        == "PUBLISHED_NATIVE_WINDOWS"
+        and obs_bundle == base_bundle,
+        "obs_fix_10c_publication_outcome": publication_outcome,
     }
 
 

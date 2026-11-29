@@ -3797,12 +3797,27 @@ def test_e1_reproducibility_ledger_repeated_runs_visible_timing_and_precommit_di
     code_before, git_id = eval_mod.capture_evaluation_code_and_git_identity(
         workspace_root, repo_root, exec_paths
     )
-    # Before commit, repo has uncommitted Task 4.13 edits -> dirty=True alongside HEAD + source digest
-    assert len(git_id.git_head) == 40
-    assert git_id.dirty is True
-    assert len(git_id.dirty_paths) >= 1
+    # Assert the actual checkout state: CI is clean; development may be dirty.
+    # The controlled clean/dirty fixture below independently covers both modes.
+    import subprocess as sp
+
+    expected_head = (
+        sp.check_output(["git", "-C", str(repo_root), "rev-parse", "HEAD"])
+        .decode()
+        .strip()
+    )
+    expected_dirty = bool(
+        sp.check_output(
+            ["git", "-C", str(repo_root), "status", "--porcelain=v1", "-z", "-uall"]
+        )
+    )
+    assert git_id.git_head == expected_head
+    assert git_id.dirty is expected_dirty
+    assert bool(git_id.dirty_paths) is expected_dirty
     assert git_id.source_bundle_sha256 == code_before.code_bundle_sha256
-    assert code_before.code_revision == f"{git_id.git_head}-dirty"
+    assert code_before.code_revision == expected_head + (
+        "-dirty" if expected_dirty else ""
+    )
 
     # Run A: observability=None
     run_a, _, _, _ = eval_mod.capture_runtime_attempt(
@@ -4311,3 +4326,46 @@ def test_e1_r1_review_04_05_timing_visibility_provenance_and_partial_failure(
         assert fails[0].failure_type == "WorkerExit"
     finally:
         col_partial.close()
+
+
+@pytest.mark.parametrize("observed", [False, True])
+def test_ci_nonwindows_publication_is_typed_fail_before_write(
+    tmp_path, monkeypatch, observed
+):
+    """Exercise the real native guard on every host without changing global os.name."""
+    from types import SimpleNamespace
+    from app.correlation import evaluation as evaluation_mod
+    from app.correlation import evaluation_artifacts as artifacts_mod
+
+    monkeypatch.setattr(artifacts_mod, "os", SimpleNamespace(name="posix"))
+    collector = (
+        CorrelationObservabilityCollector(sync_sink=_E1RaisingSyncSink())
+        if observed
+        else None
+    )
+    try:
+        with pytest.raises(
+            evaluation_mod.EvaluationContractError,
+            match="Publication requires native Windows",
+        ):
+            artifacts_mod.publish_artifacts(
+                {},
+                tmp_path / "published",
+                tmp_path / "receipt.json",
+                expected_config_sha256="0" * 64,
+                expected_raw_sha256="0" * 64,
+                observability=collector,
+            )
+        assert list(tmp_path.iterdir()) == []
+        if collector is not None:
+            (operation,) = collector.snapshot_operations()
+            (failure,) = collector.snapshot_failures()
+            assert operation.status is OperationStatus.FAILURE
+            assert (
+                operation.context.execution_mode is ExecutionMode.EVALUATION_PUBLICATION
+            )
+            assert failure.category is CorrelationFailureCategory.EVALUATION_FAILURE
+            assert failure.failure_type == "EvaluationContractError"
+    finally:
+        if collector is not None:
+            collector.close()

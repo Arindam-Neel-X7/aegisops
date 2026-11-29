@@ -2711,10 +2711,7 @@ class CorrelationObservabilityCollector:
                 self._register_unresolved_async_task(task)
                 self._cancelled_async_count += 1
         with self._lock:
-            abandoned_async = len(self._async_queue)
-            self._abandoned_async_count += abandoned_async
-            self._sink_dropped_count += abandoned_async
-            self._async_queue.clear()
+            self._abandon_async_queue_locked()
 
         if self._sync_sink is not None and not self._unresolved_sync_worker:
             fn = getattr(self._sync_sink, "flush", None)
@@ -2737,6 +2734,12 @@ class CorrelationObservabilityCollector:
                 elif not callable(fn):
                     self._async_owned_close_done = True
 
+    def _abandon_async_queue_locked(self) -> None:
+        abandoned = len(self._async_queue)
+        self._abandoned_async_count += abandoned
+        self._sink_dropped_count += abandoned
+        self._async_queue.clear()
+
     def _abandon_sync_queue_locked(self) -> None:
         abandoned = 0
         while True:
@@ -2755,6 +2758,10 @@ class CorrelationObservabilityCollector:
         self, started: float, previously_closed: int
     ) -> ObservabilityShutdownReport:
         with self._lock:
+            # The caller's deadline can expire before the worker runs its close
+            # driver. Settle still-queued records here under the same lock so
+            # the returned report is final regardless of worker scheduling.
+            self._abandon_async_queue_locked()
             if self._sync_worker is not None:
                 self._unresolved_sync_worker = self._sync_worker.is_alive()
                 if self._unresolved_sync_worker:

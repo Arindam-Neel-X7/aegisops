@@ -3795,3 +3795,64 @@ def test_o1_r1_safe_exception_message_primitive_extraction_and_bounds() -> None:
         safe_exception_message(RuntimeError(*range(20)))
         == SAFE_FAILURE_MESSAGE_FALLBACK
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("close_kind", ["sync", "async"])
+async def test_ci_shutdown_report_accounts_queued_records_before_worker_close(
+    close_kind,
+):
+    """A delayed worker cannot leave returned shutdown/drop accounting unsettled."""
+    started, blocked, release = threading.Event(), threading.Event(), threading.Event()
+    starts = []
+
+    class Sink:
+        async def emit_operation(self, record):
+            starts.append(record.latency_ms)
+            started.set()
+            await asyncio.Event().wait()
+
+        async def emit_failure(self, record):
+            await self.emit_operation(record)
+
+    collector = CorrelationObservabilityCollector(
+        sync_sink=None,
+        async_sink=Sink(),
+        max_pending_async_deliveries=2,
+        max_concurrent_async_deliveries=1,
+    )
+    try:
+        collector.record_operation(_sample_operation(latency_ms=1.0))
+        await _r2_wait_until(started.is_set)
+
+        def block_worker():
+            blocked.set()
+            release.wait(timeout=3)
+
+        collector._async_loop.call_soon_threadsafe(block_worker)
+        await _r2_wait_until(blocked.is_set)
+        for i in range(5):
+            collector.record_operation(_sample_operation(latency_ms=float(i + 2)))
+        t0 = time.monotonic()
+        if close_kind == "sync":
+            report = await asyncio.to_thread(collector.close, timeout_seconds=0.05)
+        else:
+            report = await collector.aclose(timeout_seconds=0.05)
+        assert time.monotonic() - t0 < 1.0
+        assert report.abandoned_async_queue_count == 2
+        assert collector.summary().abandoned_async_queue_count == 2
+        assert collector.summary().async_queue_overflow_count == 3
+        with collector._lock:
+            assert not collector._async_queue
+        collector.record_operation(_sample_operation())
+        assert collector.summary().closed_drop_count == 1
+        _assert_disjoint_drop_reconciliation(collector)
+        release.set()
+        await _r2_wait_until(lambda: collector._close_future.done())
+        repeated = await collector.aclose(timeout_seconds=0.5)
+        assert repeated.abandoned_async_queue_count == 2
+        assert starts == [1.0]
+        _assert_disjoint_drop_reconciliation(collector)
+    finally:
+        release.set()
+        await collector.aclose(timeout_seconds=0.5)
