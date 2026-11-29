@@ -8,9 +8,12 @@ neither a retryable outcome nor cancellation promises physical non-delivery.
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from enum import StrEnum
 import math
+import time
+from typing import Any
 
 from aiokafka.errors import (
     LeaderNotAvailableError,
@@ -24,6 +27,14 @@ from app.correlation.publication import (
     IncidentPublicationError,
     IncidentPublicationRecord,
     incident_publication_to_telemetry_event,
+)
+from app.correlation.observability import (
+    CorrelationFailureCategory,
+    CorrelationObservabilityCollector,
+    CorrelationStage,
+    ExecutionMode,
+    _incident_observation_fields,
+    _record_operational_observation,
 )
 from app.telemetry.schemas import TelemetryEvent
 from app.telemetry.transport.errors import ProducerError, ProducerNotStartedError
@@ -142,6 +153,39 @@ def _validated_ack(result: PublishResult, expected_bytes: int) -> PublishResult:
     return PublishResult(**fields)
 
 
+def _publication_observation_fields(
+    record: IncidentPublicationRecord,
+    *,
+    correlation_id: str | None,
+    code_revision: str | None,
+    execution_mode: ExecutionMode = ExecutionMode.LIVE,
+    attempt_number: int = 1,
+) -> dict[str, Any]:
+    try:
+        topology = record.handoff.topology_context.topology_snapshot
+        fields = _incident_observation_fields(
+            record.incident,
+            **record.execution_context.model_dump(),
+            correlation_id=(
+                correlation_id
+                if correlation_id is not None
+                else str(record.execution_context.run_id)
+            ),
+            code_revision=code_revision,
+            topology_id=topology.topology_id,
+            topology_version=topology.topology_version,
+            topology_snapshot_fingerprint=topology.snapshot_fingerprint,
+            config_version=record.payload.correlation_policy_version,
+            config_fingerprint=record.payload.correlation_config_fingerprint,
+            execution_mode=execution_mode,
+            attempt_number=attempt_number,
+        )
+        fields["semantic_fingerprint"] = record.publication_fingerprint
+        return fields
+    except (Exception, asyncio.CancelledError):
+        return {}
+
+
 class IncidentPublisher:
     """Thin transport adapter, with no automatic retries or durable bookkeeping.
 
@@ -157,6 +201,9 @@ class IncidentPublisher:
         producer: KafkaTelemetryProducer,
         *,
         publish_timeout_seconds: float = 5.0,
+        observability: CorrelationObservabilityCollector | None = None,
+        code_revision: str | None = None,
+        correlation_id: str | None = None,
     ) -> None:
         if not isinstance(producer, KafkaTelemetryProducer):
             raise IncidentPublishContractError("A telemetry producer is required.")
@@ -167,9 +214,22 @@ class IncidentPublisher:
             raise IncidentPublishContractError(
                 "Publication timeout must be finite and between 0.1 and 60 seconds."
             )
+        if observability is not None and not isinstance(
+            observability, CorrelationObservabilityCollector
+        ):
+            raise TypeError(
+                "observability must be a CorrelationObservabilityCollector or None"
+            )
+        self._observability = observability
+        self._code_revision = code_revision
+        self._correlation_id = correlation_id
         self._producer = producer
         self._timeout = float(publish_timeout_seconds)
         self._pending: set[asyncio.Task[PublishResult]] = set()
+
+    @property
+    def observability(self) -> CorrelationObservabilityCollector | None:
+        return self._observability
 
     @property
     def pending_attempt_count(self) -> int:
@@ -193,6 +253,54 @@ class IncidentPublisher:
         return await self._producer.publish(event, context)
 
     async def publish(
+        self, record: IncidentPublicationRecord
+    ) -> IncidentPublishOutcome:
+        if self._observability is None:
+            return await self._publish(record)
+        started_at, started_mono = datetime.now(timezone.utc), time.monotonic()
+        try:
+            outcome = await self._publish(record)
+        except BaseException as exc:
+            _record_operational_observation(
+                self._observability,
+                stage=CorrelationStage.PUBLICATION,
+                started_at=started_at,
+                started_mono=started_mono,
+                fields=_publication_observation_fields(
+                    record,
+                    correlation_id=self._correlation_id,
+                    code_revision=self._code_revision,
+                ),
+                error=exc,
+                category=CorrelationFailureCategory.PUBLICATION_FAILURE,
+            )
+            raise
+        metrics = None
+        if outcome.result is not None:
+            metrics = dict(
+                topic=outcome.result.topic,
+                partition=outcome.result.partition,
+                offset=outcome.result.offset,
+                serialized_bytes=outcome.result.serialized_bytes,
+                attempt_number=1,
+            )
+        _record_operational_observation(
+            self._observability,
+            stage=CorrelationStage.PUBLICATION,
+            started_at=started_at,
+            started_mono=started_mono,
+            fields=_publication_observation_fields(
+                record,
+                correlation_id=self._correlation_id,
+                code_revision=self._code_revision,
+            ),
+            metrics=metrics,
+            error=outcome.error,
+            category=CorrelationFailureCategory.PUBLICATION_FAILURE,
+        )
+        return outcome
+
+    async def _publish(
         self, record: IncidentPublicationRecord
     ) -> IncidentPublishOutcome:
         try:

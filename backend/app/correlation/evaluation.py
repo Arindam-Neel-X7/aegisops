@@ -10,9 +10,12 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from enum import Enum
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+import subprocess
+import time as _time
 from types import UnionType
 from typing import (
     Annotated,
@@ -62,8 +65,45 @@ from app.correlation.grouping import (
     compute_group_fingerprint,
     compute_result_fingerprint,
 )
-from app.correlation.handoff import Phase5InvestigationHandoff
+from app.correlation.handoff import (
+    Phase5InvestigationHandoff,
+    compute_membership_fingerprint,
+)
 from app.correlation.models import CorrelationEvidence, IncidentAggregate
+from app.correlation.observability import (
+    DEFAULT_CORRELATION_DEPENDENCY_NAMES,
+    MAX_IDENTIFIER_LENGTH,
+    MAX_LEDGER_SERIALIZED_BYTES,
+    MAX_VERSION_LENGTH,
+    CorrelationFailureCategory,
+    CorrelationFailureRecord,
+    CorrelationObservabilityCollector,
+    CorrelationObservabilityContext,
+    CorrelationOperationRecord,
+    CorrelationReproducibilityError,
+    CorrelationReproducibilityLedger,
+    CorrelationStage,
+    ExecutionMode,
+    OperationStatus,
+    PortableFileIdentity,
+    ReproducibilityComparisonResult,
+    SemanticHandoffIdentity,
+    SemanticIncidentIdentity,
+    StageMetrics,
+    VerifiedCodeIdentity,
+    VerifiedExecutionPins,
+    build_verified_input_identity,
+    build_verified_semantic_outputs,
+    capture_verified_code_identity,
+    capture_verified_dependency_identity,
+    compare_correlation_reproducibility,
+    safe_exception_message,
+    safe_exception_type,
+    sanitize_failure_message,
+    sanitize_failure_type,
+    verify_code_identity_unchanged,
+)
+from app.correlation.serialization import serialize_incident_aggregate
 from app.correlation.topology import TopologySnapshot, TraversalDirection
 from app.telemetry.schemas import EventSeverity
 
@@ -1789,6 +1829,245 @@ class RuntimeAttemptCase(RuntimeCase):
     decisions: tuple[Decision, ...] = Field(min_length=1)
 
 
+DEFAULT_EVALUATION_PACKAGE_ID = "phase4-correlation-evaluation"
+DEFAULT_EVALUATION_PACKAGE_VERSION = SCHEMA_VERSION
+SUPPORTED_EVALUATION_REPRODUCIBILITY_SCHEMA_VERSION: Literal[
+    "correlation-evaluation-reproducibility/1.0"
+] = "correlation-evaluation-reproducibility/1.0"
+_CODE_REVISION_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}\Z")
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
+_HEX40_RE = re.compile(r"^[0-9a-f]{40}\Z")
+
+
+def _validate_observability_collector(
+    observability: CorrelationObservabilityCollector | None,
+) -> CorrelationObservabilityCollector | None:
+    if observability is not None and not isinstance(
+        observability, CorrelationObservabilityCollector
+    ):
+        raise TypeError(
+            "observability must be a CorrelationObservabilityCollector or None"
+        )
+    return observability
+
+
+def _safe_identifier(value: object, max_length: int) -> str | None:
+    if type(value) is not str:  # noqa: E721
+        return None
+    if not value or len(value) > max_length or not value.strip():
+        return None
+    if any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in value):
+        return None
+    return value
+
+
+def _safe_code_revision(value: object, fallback: str | None = None) -> str | None:
+    for candidate in (value, fallback):
+        if type(candidate) is str and _CODE_REVISION_RE.fullmatch(candidate):  # noqa: E721
+            return candidate
+    return None
+
+
+def _config_sha_prefix(expected_config_sha256: object) -> str:
+    if type(expected_config_sha256) is str and _HEX64_RE.fullmatch(  # noqa: E721
+        expected_config_sha256
+    ):
+        return expected_config_sha256[:16]
+    return "unknown"
+
+
+def _resolve_package_provenance(
+    *,
+    package_id: str | None,
+    package_version: str | None,
+    effective_code_revision: str | None,
+) -> tuple[str | None, str | None]:
+    if effective_code_revision is None:
+        return None, None
+    pid = (
+        _safe_identifier(package_id, MAX_IDENTIFIER_LENGTH)
+        if package_id is not None
+        else DEFAULT_EVALUATION_PACKAGE_ID
+    )
+    pver = (
+        _safe_identifier(package_version, MAX_VERSION_LENGTH)
+        if package_version is not None
+        else DEFAULT_EVALUATION_PACKAGE_VERSION
+    )
+    return (
+        pid if pid is not None else DEFAULT_EVALUATION_PACKAGE_ID,
+        pver if pver is not None else DEFAULT_EVALUATION_PACKAGE_VERSION,
+    )
+
+
+def _evaluation_observation_fields(
+    *,
+    execution_mode: ExecutionMode,
+    correlation_id: str | None = None,
+    default_correlation_id: str | None = None,
+    code_revision: str | None = None,
+    default_code_revision: str | None = None,
+    package_id: str | None = None,
+    package_version: str | None = None,
+    config_version: str | None = None,
+    config_fingerprint: str | None = None,
+    plan: PlannedRun | None = None,
+    policy: EvaluationPolicy | None = None,
+    topology: EvaluationTopology | None = None,
+    seed: int | None = None,
+    semantic_fingerprint: str | None = None,
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "environment": "evaluation",
+        "execution_mode": execution_mode,
+    }
+    try:
+        effective_corr = _safe_identifier(
+            correlation_id, MAX_IDENTIFIER_LENGTH
+        ) or _safe_identifier(default_correlation_id, MAX_IDENTIFIER_LENGTH)
+        if effective_corr is not None:
+            fields["correlation_id"] = effective_corr
+
+        effective_rev = _safe_code_revision(code_revision, default_code_revision)
+        if effective_rev is not None:
+            fields["code_revision"] = effective_rev
+
+        pid, pver = _resolve_package_provenance(
+            package_id=package_id,
+            package_version=package_version,
+            effective_code_revision=effective_rev,
+        )
+        if pid is not None and pver is not None:
+            fields["package_id"] = pid
+            fields["package_version"] = pver
+
+        eff_cfg_ver = _safe_identifier(config_version, MAX_VERSION_LENGTH)
+        eff_cfg_fp = (
+            config_fingerprint
+            if type(config_fingerprint) is str  # noqa: E721
+            and _HEX64_RE.fullmatch(config_fingerprint)
+            else None
+        )
+        if eff_cfg_ver is not None:
+            fields["config_version"] = eff_cfg_ver
+            if eff_cfg_fp is not None:
+                fields["config_fingerprint"] = eff_cfg_fp
+
+        if plan is not None and isinstance(plan, PlannedRun):
+            fields["tenant_id"] = uuid5(NAMESPACE, "tenant")
+            fields["scenario_id"] = plan.case_id
+            fields["scenario_version"] = SCHEMA_VERSION
+            fields["seed"] = 42
+            if re.fullmatch(r"case-\d+", plan.case_id):
+                ordinal = int(plan.case_id[5:])
+                fields["run_id"] = uuid5(NAMESPACE, f"case:{ordinal}:seed:42")
+                fields["reproducibility_key"] = f"evaluation/1.0/case/{ordinal}/seed/42"
+        elif type(seed) is int and 0 <= seed <= (1 << 64) - 1:  # noqa: E721
+            fields["seed"] = seed
+
+        if policy is not None and isinstance(policy, EvaluationPolicy):
+            fields["config_version"] = policy.config.policy_version
+            fields["config_fingerprint"] = policy.configuration_fingerprint
+
+        if topology is not None and isinstance(topology, EvaluationTopology):
+            fields["topology_id"] = topology.snapshot.version.topology_id
+            fields["topology_version"] = topology.pin.topology_version
+            fields["topology_snapshot_fingerprint"] = topology.pin.snapshot_fingerprint
+
+        if (
+            type(semantic_fingerprint) is str  # noqa: E721
+            and _HEX64_RE.fullmatch(semantic_fingerprint)
+        ):
+            fields["semantic_fingerprint"] = semantic_fingerprint
+    except Exception:
+        pass
+    return fields
+
+
+def _extract_raw_run_failure_diagnostics(raw_run: RawRun) -> tuple[str, str]:
+    if raw_run.errors:
+        first = raw_run.errors[0]
+        return first.exception_type, first.message
+    for decision in raw_run.decisions:
+        if decision.errors:
+            first = decision.errors[0]
+            return first.exception_type, first.message
+    for enrichment in raw_run.enrichments:
+        if enrichment.errors:
+            first = enrichment.errors[0]
+            return first.exception_type, first.message
+    return (
+        "EvaluationRunError",
+        f"Evaluation run ended with terminal status {raw_run.terminal_status}",
+    )
+
+
+def _record_evaluation_observation(
+    collector: CorrelationObservabilityCollector | None,
+    *,
+    started_at: datetime,
+    started_mono: float,
+    fields: Mapping[str, Any] | None = None,
+    metrics: Mapping[str, Any] | None = None,
+    error: BaseException | None = None,
+    raw_run: RawRun | None = None,
+) -> None:
+    """Evidence-only parent-supervisor observation boundary for evaluation."""
+    if collector is None:
+        return
+    try:
+        try:
+            context = CorrelationObservabilityContext.model_validate(dict(fields or {}))
+        except Exception:
+            context = None
+        completed_at = max(datetime.now(timezone.utc), started_at)
+        failed_run = raw_run is not None and raw_run.terminal_status != "SUCCESS"
+        is_failure = error is not None or failed_run
+        collector.record_operation(
+            CorrelationOperationRecord(
+                stage=CorrelationStage.EVALUATION,
+                status=OperationStatus.FAILURE
+                if is_failure
+                else OperationStatus.SUCCESS,
+                started_at=started_at,
+                completed_at=completed_at,
+                latency_ms=max(0.0, _time.monotonic() - started_mono) * 1000.0,
+                context=context,
+                metrics=StageMetrics.model_validate(dict(metrics))
+                if metrics is not None
+                else None,
+            )
+        )
+        if error is not None:
+            collector.record_failure(
+                CorrelationFailureRecord(
+                    stage=CorrelationStage.EVALUATION,
+                    category=CorrelationFailureCategory.EVALUATION_FAILURE,
+                    failure_type=safe_exception_type(error),
+                    failure_message=safe_exception_message(error),
+                    observed_at=completed_at,
+                    context=context,
+                )
+            )
+        elif failed_run and raw_run is not None:
+            raw_type, raw_message = _extract_raw_run_failure_diagnostics(raw_run)
+            collector.record_failure(
+                CorrelationFailureRecord(
+                    stage=CorrelationStage.EVALUATION,
+                    category=CorrelationFailureCategory.EVALUATION_FAILURE,
+                    failure_type=sanitize_failure_type(raw_type),
+                    failure_message=sanitize_failure_message(raw_message),
+                    observed_at=completed_at,
+                    context=context,
+                )
+            )
+    except Exception as obs_error:
+        try:
+            collector._record_sink_exception(obs_error)
+        except Exception:
+            pass
+
+
 def capture_runtime_attempt(
     plan: PlannedRun,
     case_raw: bytes,
@@ -1800,69 +2079,136 @@ def capture_runtime_attempt(
     environment: Environment,
     *,
     capture_folder: str | None = None,
+    observability: CorrelationObservabilityCollector | None = None,
+    code_revision: str | None = None,
+    correlation_id: str | None = None,
+    package_id: str | None = None,
+    package_version: str | None = None,
 ) -> tuple[RawRun, bytes, bytes, int]:
     """Retain over-capacity attempts without pruning or invoking production."""
     import time
 
-    start = datetime.now(timezone.utc)
-    tick = time.perf_counter_ns()
-    case = deserialize_evaluation(RuntimeAttemptCase, case_raw)
-    if (
-        case.case_id != plan.case_id
-        or topology.name != case.topology_key
-        or policy.configuration_fingerprint != plan.configuration_fingerprint
-    ):
-        raise EvaluationContractError("Attempt pins differ from assigned plan")
-    if (
-        len(case.units) <= 91
-        and len(case.deliveries) <= 182
-        and len(case.decisions) <= 8
-    ):
-        request = RuntimeRequest(
-            plan=plan,
-            case=RuntimeCase.model_validate(_plain(case)),
-            policy=policy,
-            topology=topology,
-            sources=sources,
-            workspace=workspace,
-            environment=environment,
-        )
-        return capture_runtime_run(
-            request, worker_script, capture_folder=capture_folder
-        )
-    observed = observe_runtime_sources(workspace, sources)
-    elapsed = time.perf_counter_ns() - tick
-    result = RawRun(
-        plan=plan,
-        utc_start=start.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-        utc_end=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-        elapsed_ns=elapsed,
-        terminal_status="CAPACITY_REJECTED",
-        final_grouping_available=False,
-        decisions=(),
-        enrichments=(),
-        timings=(
-            StageTiming(
-                stage="worker_wall",
-                decision=None,
-                group=None,
-                elapsed_ns=elapsed,
-                status="observed",
-            ),
-        ),
-        errors=(
-            SafeError(
-                stage="load",
-                exception_type="RuntimeCapacityError",
-                message="Attempt exceeds frozen runtime capacity; no production dispatch occurred.",
-            ),
-        ),
-        timeout=None,
-        environment=environment,
-        sources_before=observed,
-        sources_after=observe_runtime_sources(workspace, sources),
+    collector = _validate_observability_collector(observability)
+    started_at = datetime.now(timezone.utc)
+    started_mono = _time.monotonic()
+    obs_fields = _evaluation_observation_fields(
+        execution_mode=ExecutionMode.EVALUATION_WORKER,
+        correlation_id=correlation_id,
+        default_correlation_id=getattr(plan, "run", None),
+        code_revision=code_revision,
+        default_code_revision=getattr(plan, "source_revision", SOURCE_REVISION),
+        package_id=package_id,
+        package_version=package_version,
+        plan=plan if isinstance(plan, PlannedRun) else None,
+        policy=policy if isinstance(policy, EvaluationPolicy) else None,
+        topology=topology if isinstance(topology, EvaluationTopology) else None,
     )
-    return result, b"", b"", 0
+    unit_count: int | None = None
+    try:
+        start = datetime.now(timezone.utc)
+        tick = time.perf_counter_ns()
+        case = deserialize_evaluation(RuntimeAttemptCase, case_raw)
+        unit_count = len(case.units)
+        if (
+            case.case_id != plan.case_id
+            or topology.name != case.topology_key
+            or policy.configuration_fingerprint != plan.configuration_fingerprint
+        ):
+            raise EvaluationContractError("Attempt pins differ from assigned plan")
+        if (
+            len(case.units) <= 91
+            and len(case.deliveries) <= 182
+            and len(case.decisions) <= 8
+        ):
+            request = RuntimeRequest(
+                plan=plan,
+                case=RuntimeCase.model_validate(_plain(case)),
+                policy=policy,
+                topology=topology,
+                sources=sources,
+                workspace=workspace,
+                environment=environment,
+            )
+            result, out, err, pid = capture_runtime_run(
+                request, worker_script, capture_folder=capture_folder
+            )
+            final_group_fp = (
+                result.decisions[-1].grouping_result.result_fingerprint
+                if result.final_grouping_available
+                and result.decisions
+                and result.decisions[-1].grouping_result is not None
+                else None
+            )
+            if final_group_fp is not None:
+                obs_fields["semantic_fingerprint"] = final_group_fp
+            _record_evaluation_observation(
+                collector,
+                started_at=started_at,
+                started_mono=started_mono,
+                fields=obs_fields,
+                metrics={
+                    "unit_count": len(case.units),
+                    "decision_count": len(result.decisions),
+                    "terminal_status": result.terminal_status,
+                },
+                raw_run=result,
+            )
+            return result, out, err, pid
+        observed = observe_runtime_sources(workspace, sources)
+        elapsed = time.perf_counter_ns() - tick
+        result = RawRun(
+            plan=plan,
+            utc_start=start.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            utc_end=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            elapsed_ns=elapsed,
+            terminal_status="CAPACITY_REJECTED",
+            final_grouping_available=False,
+            decisions=(),
+            enrichments=(),
+            timings=(
+                StageTiming(
+                    stage="worker_wall",
+                    decision=None,
+                    group=None,
+                    elapsed_ns=elapsed,
+                    status="observed",
+                ),
+            ),
+            errors=(
+                SafeError(
+                    stage="load",
+                    exception_type="RuntimeCapacityError",
+                    message="Attempt exceeds frozen runtime capacity; no production dispatch occurred.",
+                ),
+            ),
+            timeout=None,
+            environment=environment,
+            sources_before=observed,
+            sources_after=observe_runtime_sources(workspace, sources),
+        )
+        _record_evaluation_observation(
+            collector,
+            started_at=started_at,
+            started_mono=started_mono,
+            fields=obs_fields,
+            metrics={
+                "unit_count": len(case.units),
+                "decision_count": len(result.decisions),
+                "terminal_status": result.terminal_status,
+            },
+            raw_run=result,
+        )
+        return result, b"", b"", 0
+    except Exception as exc:
+        _record_evaluation_observation(
+            collector,
+            started_at=started_at,
+            started_mono=started_mono,
+            fields=obs_fields,
+            metrics={"unit_count": unit_count} if unit_count is not None else None,
+            error=exc,
+        )
+        raise
 
 
 def observe_runtime_sources(
@@ -2215,7 +2561,7 @@ async def execute_runtime_request(request: RuntimeRequest, emit: Any) -> RawRun:
     )
 
 
-def capture_runtime_run(
+def _capture_runtime_run_impl(
     request: RuntimeRequest,
     worker_script: str,
     *,
@@ -2223,7 +2569,6 @@ def capture_runtime_run(
     capture_folder: str | None = None,
 ) -> tuple[RawRun, bytes, bytes, int]:
     """One fresh child per repetition, actual pipes/timeout/PID, no truth loader."""
-    import subprocess
     import sys
     import tempfile
     import time
@@ -2536,3 +2881,779 @@ def capture_runtime_run(
             "Unexpected worker stderr; raw pipes must be retained by caller"
         )
     return value, out, err, process.pid
+
+
+def capture_runtime_run(
+    request: RuntimeRequest,
+    worker_script: str,
+    *,
+    deadline_seconds: int = 30,
+    capture_folder: str | None = None,
+    observability: CorrelationObservabilityCollector | None = None,
+    code_revision: str | None = None,
+    correlation_id: str | None = None,
+    package_id: str | None = None,
+    package_version: str | None = None,
+) -> tuple[RawRun, bytes, bytes, int]:
+    """One fresh child per repetition, actual pipes/timeout/PID, no truth loader."""
+    collector = _validate_observability_collector(observability)
+    started_at = datetime.now(timezone.utc)
+    started_mono = _time.monotonic()
+    plan = getattr(request, "plan", None)
+    policy = getattr(request, "policy", None)
+    topology = getattr(request, "topology", None)
+    case_obj = getattr(request, "case", None)
+    obs_fields = _evaluation_observation_fields(
+        execution_mode=ExecutionMode.EVALUATION_WORKER,
+        correlation_id=correlation_id,
+        default_correlation_id=getattr(plan, "run", None),
+        code_revision=code_revision,
+        default_code_revision=getattr(plan, "source_revision", SOURCE_REVISION),
+        package_id=package_id,
+        package_version=package_version,
+        plan=plan if isinstance(plan, PlannedRun) else None,
+        policy=policy if isinstance(policy, EvaluationPolicy) else None,
+        topology=topology if isinstance(topology, EvaluationTopology) else None,
+    )
+    unit_count = len(case_obj.units) if isinstance(case_obj, RuntimeCase) else None
+    try:
+        value, out, err, pid = _capture_runtime_run_impl(
+            request,
+            worker_script,
+            deadline_seconds=deadline_seconds,
+            capture_folder=capture_folder,
+        )
+    except Exception as exc:
+        _record_evaluation_observation(
+            collector,
+            started_at=started_at,
+            started_mono=started_mono,
+            fields=obs_fields,
+            metrics={"unit_count": unit_count} if unit_count is not None else None,
+            error=exc,
+        )
+        raise
+    final_group_fp = (
+        value.decisions[-1].grouping_result.result_fingerprint
+        if value.final_grouping_available
+        and value.decisions
+        and value.decisions[-1].grouping_result is not None
+        else None
+    )
+    if final_group_fp is not None:
+        obs_fields["semantic_fingerprint"] = final_group_fp
+    _record_evaluation_observation(
+        collector,
+        started_at=started_at,
+        started_mono=started_mono,
+        fields=obs_fields,
+        metrics={
+            "unit_count": len(request.case.units),
+            "decision_count": len(value.decisions),
+            "terminal_status": value.terminal_status,
+        },
+        raw_run=value,
+    )
+    return value, out, err, pid
+
+
+# ============================================================================
+# TASK 4.13-E1 — EVALUATION REPRODUCIBILITY LEDGER & GIT WORKING-TREE IDENTITY
+# ============================================================================
+
+
+class _StrictLedgerModel(BaseModel):
+    model_config = ConfigDict(
+        strict=True,
+        frozen=True,
+        extra="forbid",
+        allow_inf_nan=False,
+        hide_input_in_errors=True,
+    )
+
+
+class GitWorkingTreeIdentity(_StrictLedgerModel):
+    """Git HEAD, dirty working-tree state, and bound source digest."""
+
+    git_head: Annotated[
+        str,
+        StringConstraints(
+            strict=True, pattern=r"^[0-9a-f]{40}$", min_length=40, max_length=40
+        ),
+    ]
+    dirty: bool
+    dirty_paths: tuple[str, ...] = ()
+    source_bundle_sha256: Hash
+
+    @field_validator("dirty_paths", mode="before")
+    @classmethod
+    def _coerce_dirty_paths(cls, value: object) -> object:
+        if isinstance(value, (str, bytes)) or not isinstance(value, (list, tuple)):
+            raise ValueError("dirty_paths must be a list or tuple of relative paths")
+        return tuple(value)
+
+    @model_validator(mode="after")
+    def _validate_dirty_state(self) -> GitWorkingTreeIdentity:
+        for path in self.dirty_paths:
+            if (
+                type(path) is not str  # noqa: E721
+                or not path
+                or len(path) > 1024
+                or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in path)
+                or "\\" in path
+            ):
+                raise ValueError("dirty_paths entries must be relative POSIX paths")
+        if self.dirty and not self.dirty_paths:
+            raise ValueError("Dirty working tree must list at least one dirty path")
+        if not self.dirty and self.dirty_paths:
+            raise ValueError("Clean working tree must not list dirty paths")
+        if list(self.dirty_paths) != sorted(set(self.dirty_paths)):
+            raise ValueError("dirty_paths must be unique and sorted")
+        return self
+
+
+class EvaluationTimingObservation(_StrictLedgerModel):
+    """Visible non-semantic timing measurements preserved outside semantic equality."""
+
+    utc_start: Stamp
+    utc_end: Stamp
+    worker_wall_elapsed_ns: Count
+    controlled_compute_ns: Count | None = None
+    enrichment_ns: Count | None = None
+    supervisor_latency_ms: float | None = None
+
+    _timestamps = field_validator("utc_start", "utc_end")(_stamp)
+
+    @field_validator("supervisor_latency_ms", mode="before")
+    @classmethod
+    def _validate_supervisor_latency(cls, value: object) -> float | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError("supervisor_latency_ms must be numeric and non-boolean")
+        latency = float(value)
+        if not math.isfinite(latency) or latency < 0.0:
+            raise ValueError("supervisor_latency_ms must be finite and non-negative")
+        return latency
+
+    @model_validator(mode="after")
+    def _validate_bounds(self) -> EvaluationTimingObservation:
+        if self.utc_end < self.utc_start:
+            raise ValueError("utc_end must be >= utc_start")
+        return self
+
+
+class EvaluationTimingDelta(_StrictLedgerModel):
+    """Explicit timing delta between two runs (visible without causing semantic drift)."""
+
+    timing_differences_observed: bool
+    worker_wall_delta_ns: StrictInt
+    controlled_compute_delta_ns: StrictInt | None = None
+    enrichment_delta_ns: StrictInt | None = None
+    supervisor_latency_delta_ms: float | None = None
+
+
+class EvaluationReproducibilityRecord(_StrictLedgerModel):
+    """Complete evaluation reproducibility ledger binding code, inputs, pins, deps, git, and outputs."""
+
+    schema_version: Literal["correlation-evaluation-reproducibility/1.0"] = Field(
+        default=SUPPORTED_EVALUATION_REPRODUCIBILITY_SCHEMA_VERSION
+    )
+    ledger: CorrelationReproducibilityLedger
+    git_identity: GitWorkingTreeIdentity
+    timing: EvaluationTimingObservation
+
+    @model_validator(mode="after")
+    def _validate_bindings(self) -> EvaluationReproducibilityRecord:
+        if (
+            self.git_identity.source_bundle_sha256
+            != self.ledger.code_identity.code_bundle_sha256
+        ):
+            raise ValueError(
+                "git_identity.source_bundle_sha256 must match ledger.code_identity.code_bundle_sha256"
+            )
+        expected_revision = (
+            f"{self.git_identity.git_head}-dirty"
+            if self.git_identity.dirty
+            else self.git_identity.git_head
+        )
+        if self.ledger.code_identity.code_revision != expected_revision:
+            raise ValueError(
+                "ledger.code_identity.code_revision must encode git_head and dirty state"
+            )
+        return self
+
+
+class EvaluationReproducibilityComparison(_StrictLedgerModel):
+    """Comparison of two evaluation reproducibility records with visible timing deltas."""
+
+    ledger_comparison: ReproducibilityComparisonResult
+    git_identity_matched: bool
+    equivalent: bool
+    timing_delta: EvaluationTimingDelta
+    mismatches: tuple[str, ...] = ()
+
+
+def compute_blast_radius_policy_fingerprint(policy: BlastRadiusPolicy) -> str:
+    """Compute canonical SHA-256 fingerprint for a ``BlastRadiusPolicy``."""
+    if not isinstance(policy, BlastRadiusPolicy):
+        raise TypeError("policy must be a BlastRadiusPolicy")
+    canonical = json.dumps(
+        policy.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
+
+
+def compute_evaluation_run_semantic_sha256(run: RawRun) -> str:
+    """Compute deterministic SHA-256 over semantic run outputs, excluding timing/host fields."""
+    if not isinstance(run, RawRun):
+        raise TypeError("run must be a RawRun")
+    validated = RawRun.model_validate(_plain(run))
+    projection = {
+        "status": validated.terminal_status,
+        "available": validated.final_grouping_available,
+        "decisions": [
+            d.model_dump(mode="json", exclude={"timings", "errors"})
+            | {"errors": [[v.stage, v.exception_type] for v in d.errors]}
+            for d in validated.decisions
+        ],
+        "enrichments": [
+            item.model_dump(mode="json", exclude={"timings", "errors"})
+            | {"errors": [[v.stage, v.exception_type] for v in item.errors]}
+            for item in validated.enrichments
+        ],
+        "errors": [[v.stage, v.exception_type] for v in validated.errors],
+    }
+    encoded = json.dumps(
+        projection,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def extract_evaluation_timing_observation(
+    run: RawRun,
+    *,
+    supervisor_latency_ms: float | None = None,
+) -> EvaluationTimingObservation:
+    """Extract visible non-semantic timing metrics from a ``RawRun``."""
+    if not isinstance(run, RawRun):
+        raise TypeError("run must be a RawRun")
+    grouping_ok = run.final_grouping_available and all(
+        d.status == "success" for d in run.decisions
+    )
+    controlled_compute_ns: int | None = None
+    if grouping_ok:
+        controlled_compute_ns = sum(
+            t.elapsed_ns
+            for d in run.decisions
+            for t in d.timings
+            if t.stage in ("projection", "scoring", "grouping")
+            and t.status == "observed"
+        )
+    enrichment_ns: int | None = None
+    if grouping_ok and all(item.status == "success" for item in run.enrichments):
+        enrichment_ns = sum(
+            t.elapsed_ns
+            for item in run.enrichments
+            for t in item.timings
+            if t.stage in ("aggregate", "blast", "handoff") and t.status == "observed"
+        )
+    return EvaluationTimingObservation(
+        utc_start=run.utc_start,
+        utc_end=run.utc_end,
+        worker_wall_elapsed_ns=run.elapsed_ns,
+        controlled_compute_ns=controlled_compute_ns,
+        enrichment_ns=enrichment_ns,
+        supervisor_latency_ms=supervisor_latency_ms,
+    )
+
+
+def capture_git_working_tree_identity(
+    repo_root: Path,
+    *,
+    source_bundle_sha256: str,
+) -> GitWorkingTreeIdentity:
+    """Capture live Git HEAD and dirty state alongside the cryptographic source digest."""
+    if not isinstance(repo_root, Path):
+        raise CorrelationReproducibilityError("repo_root must be a Path")
+    if not repo_root.is_dir():
+        raise CorrelationReproducibilityError("repo_root must be an existing directory")
+    if type(source_bundle_sha256) is not str or not _HEX64_RE.fullmatch(  # noqa: E721
+        source_bundle_sha256
+    ):
+        raise CorrelationReproducibilityError(
+            "source_bundle_sha256 must be a 64-character lowercase SHA-256 hex digest"
+        )
+    try:
+        head_proc = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+        status_proc = subprocess.run(
+            ["git", "-C", str(repo_root), "status", "--porcelain=v1", "-z", "-uall"],
+            capture_output=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise CorrelationReproducibilityError(
+            "Failed to inspect Git repository identity"
+        ) from exc
+    if head_proc.returncode != 0 or status_proc.returncode != 0:
+        raise CorrelationReproducibilityError(
+            "Git repository HEAD or working-tree status inspection failed"
+        )
+    git_head = head_proc.stdout.decode("ascii", errors="strict").strip().lower()
+    if not _HEX40_RE.fullmatch(git_head):
+        raise CorrelationReproducibilityError("Invalid Git HEAD commit SHA")
+
+    dirty_paths: set[str] = set()
+    raw_entries = status_proc.stdout.split(b"\x00")
+    idx = 0
+    while idx < len(raw_entries):
+        entry = raw_entries[idx]
+        idx += 1
+        if not entry:
+            continue
+        if len(entry) < 4:
+            raise CorrelationReproducibilityError(
+                "Malformed Git porcelain status entry"
+            )
+        status_xy = entry[:2].decode("ascii", errors="replace")
+        rel_path = entry[3:].decode("utf-8", errors="strict").replace("\\", "/")
+        dirty_paths.add(rel_path)
+        if status_xy[0] in ("R", "C") or status_xy[1] in ("R", "C"):
+            if idx < len(raw_entries) and raw_entries[idx]:
+                orig_path = (
+                    raw_entries[idx].decode("utf-8", errors="strict").replace("\\", "/")
+                )
+                dirty_paths.add(orig_path)
+                idx += 1
+    sorted_dirty = tuple(sorted(dirty_paths))
+    return GitWorkingTreeIdentity(
+        git_head=git_head,
+        dirty=bool(sorted_dirty),
+        dirty_paths=sorted_dirty,
+        source_bundle_sha256=source_bundle_sha256,
+    )
+
+
+def capture_evaluation_code_and_git_identity(
+    workspace_root: Path,
+    repo_root: Path,
+    relative_paths: Sequence[str],
+    *,
+    expected_source_hashes: Mapping[str, str] | None = None,
+) -> tuple[VerifiedCodeIdentity, GitWorkingTreeIdentity]:
+    """Capture verified disk source digests and live Git HEAD/dirty state together."""
+    preliminary = capture_verified_code_identity(
+        workspace_root,
+        relative_paths,
+        code_revision="pending",
+        expected_source_hashes=expected_source_hashes,
+    )
+    git_identity = capture_git_working_tree_identity(
+        repo_root, source_bundle_sha256=preliminary.code_bundle_sha256
+    )
+    code_revision = (
+        f"{git_identity.git_head}-dirty"
+        if git_identity.dirty
+        else git_identity.git_head
+    )
+    code_identity = VerifiedCodeIdentity(
+        code_revision=code_revision,
+        source_files=preliminary.source_files,
+        code_bundle_sha256=preliminary.code_bundle_sha256,
+    )
+    return code_identity, git_identity
+
+
+def build_evaluation_reproducibility_record(
+    *,
+    run: RawRun,
+    request: RuntimeRequest,
+    config_raw: bytes,
+    runtime_raw: bytes,
+    topology_raw: bytes,
+    workspace_root: Path,
+    repo_root: Path,
+    executed_source_paths: Sequence[str] | None = None,
+    config_artifact_path: str = "research/configs/phase4_correlation_evaluation.json",
+    topology_artifact_path: str = "research/datasets/phase4_correlation_evaluation/topologies.json",
+    lockfile_path: Path | None = None,
+    package_id: str = DEFAULT_EVALUATION_PACKAGE_ID,
+    package_version: str = DEFAULT_EVALUATION_PACKAGE_VERSION,
+    code_identity_before: VerifiedCodeIdentity | None = None,
+    git_identity: GitWorkingTreeIdentity | None = None,
+    supervisor_latency_ms: float | None = None,
+    package_names: Sequence[str] = DEFAULT_CORRELATION_DEPENDENCY_NAMES,
+) -> EvaluationReproducibilityRecord:
+    """Build a cryptographically verified reproducibility ledger for an evaluation run.
+
+    Never reads or exposes ground-truth contents to runtime grouping; only binds the
+    authenticated opaque ``config.truth_identity`` digest alongside runtime inputs.
+    """
+    if not isinstance(run, RawRun) or not isinstance(request, RuntimeRequest):
+        raise TypeError("run must be RawRun and request must be RuntimeRequest")
+    if run.plan != request.plan:
+        raise CorrelationReproducibilityError(
+            "RawRun plan differs from RuntimeRequest plan"
+        )
+    if run.sources_before != run.sources_after:
+        raise CorrelationReproducibilityError(
+            "Mid-run runtime source mutation detected in RawRun"
+        )
+    if run.sources_before != request.sources:
+        raise CorrelationReproducibilityError(
+            "RawRun sources_before differs from pinned RuntimeRequest sources"
+        )
+
+    config = deserialize_evaluation(EvaluationConfig, config_raw)
+    config_sha = hashlib.sha256(config_raw).hexdigest()
+    if config_sha != request.plan.config_sha256:
+        raise CorrelationReproducibilityError(
+            "config_raw SHA-256 differs from planned config_sha256"
+        )
+    _check_identity(runtime_raw, config.runtime_identity)
+    if config.runtime_identity.sha256 != request.plan.runtime_sha256:
+        raise CorrelationReproducibilityError(
+            "runtime_raw SHA-256 differs from planned runtime_sha256"
+        )
+    if config.truth_identity.sha256 != request.plan.truth_sha256:
+        raise CorrelationReproducibilityError(
+            "truth_identity SHA-256 differs from planned truth_sha256"
+        )
+    topology_inputs = deserialize_evaluation(TopologyInputs, topology_raw)
+    if topology_inputs.topologies != config.topologies:
+        raise CorrelationReproducibilityError(
+            "topology_raw differs from pinned config topologies"
+        )
+
+    source_paths = (
+        tuple(executed_source_paths)
+        if executed_source_paths is not None
+        else tuple(source.path for source in request.sources)
+    )
+    if code_identity_before is not None:
+        code_before = code_identity_before
+        code_after = verify_code_identity_unchanged(code_before, workspace_root)
+    else:
+        code_before, _ = capture_evaluation_code_and_git_identity(
+            workspace_root, repo_root, source_paths
+        )
+        code_after = verify_code_identity_unchanged(code_before, workspace_root)
+
+    # Always authenticate live Git state after execution to reject forged
+    # caller-supplied git_identity and detect mid-run working-tree drift.
+    live_git = capture_git_working_tree_identity(
+        repo_root, source_bundle_sha256=code_after.code_bundle_sha256
+    )
+    if git_identity is not None:
+        if not isinstance(git_identity, GitWorkingTreeIdentity):
+            raise TypeError("git_identity must be a GitWorkingTreeIdentity or None")
+        if git_identity != live_git:
+            raise CorrelationReproducibilityError(
+                "Supplied git_identity does not match live Git repository state"
+            )
+    resolved_git = live_git
+
+    if resolved_git.source_bundle_sha256 != code_before.code_bundle_sha256:
+        raise CorrelationReproducibilityError(
+            "Git identity source_bundle_sha256 does not match verified code bundle"
+        )
+    expected_code_rev = (
+        f"{resolved_git.git_head}-dirty"
+        if resolved_git.dirty
+        else resolved_git.git_head
+    )
+    if code_before.code_revision != expected_code_rev:
+        raise CorrelationReproducibilityError(
+            "code_revision does not match Git HEAD and dirty state"
+        )
+
+    code_by_path = {item.path: item for item in code_before.source_files}
+    for req_src in request.sources:
+        matched = code_by_path.get(req_src.path)
+        if matched is None:
+            raise CorrelationReproducibilityError(
+                f"Executed source file omitted from code_identity: {req_src.path}"
+            )
+        if matched.bytes != req_src.bytes or matched.sha256 != req_src.sha256:
+            raise CorrelationReproducibilityError(
+                f"Executed source file differs from pinned request source: {req_src.path}"
+            )
+
+    input_identity = build_verified_input_identity(
+        input_kind="evaluation_package",
+        input_artifacts=(
+            PortableFileIdentity(
+                path=config_artifact_path,
+                bytes=len(config_raw),
+                sha256=config_sha,
+            ),
+            PortableFileIdentity(
+                path=config.runtime_identity.path,
+                bytes=config.runtime_identity.bytes,
+                sha256=config.runtime_identity.sha256,
+            ),
+            PortableFileIdentity(
+                path=topology_artifact_path,
+                bytes=len(topology_raw),
+                sha256=hashlib.sha256(topology_raw).hexdigest(),
+            ),
+            PortableFileIdentity(
+                path=config.truth_identity.path,
+                bytes=config.truth_identity.bytes,
+                sha256=config.truth_identity.sha256,
+            ),
+        ),
+        package_id=package_id,
+        package_version=package_version,
+    )
+
+    ordinal = int(request.case.case_id[5:])
+    blast_policy = BlastRadiusPolicy(
+        direction=TraversalDirection.BOTH,
+        max_hops=3,
+        max_services=64,
+        max_edges=128,
+    )
+    execution_pins = VerifiedExecutionPins(
+        seed=config.seed,
+        run_id=uuid5(NAMESPACE, f"case:{ordinal}:seed:{config.seed}"),
+        scenario_id=request.case.case_id,
+        scenario_version=config.schema_version,
+        reproducibility_key=f"evaluation/1.0/case/{ordinal}/seed/{config.seed}",
+        correlation_policy_version=request.policy.config.policy_version,
+        correlation_config_fingerprint=request.policy.configuration_fingerprint,
+        topology_id=request.topology.snapshot.version.topology_id,
+        topology_version=request.topology.pin.topology_version,
+        topology_snapshot_fingerprint=request.topology.pin.snapshot_fingerprint,
+        blast_radius_policy_version=blast_policy.policy_version,
+        blast_radius_policy_fingerprint=compute_blast_radius_policy_fingerprint(
+            blast_policy
+        ),
+    )
+
+    resolved_lockfile = (
+        lockfile_path
+        if lockfile_path is not None
+        else (repo_root / "backend/poetry.lock")
+    )
+    if not isinstance(resolved_lockfile, Path) or not resolved_lockfile.is_file():
+        raise CorrelationReproducibilityError(
+            "Required dependency lockfile not found for reproducibility ledger"
+        )
+    dependency_identity = capture_verified_dependency_identity(
+        package_names=package_names,
+        lockfile_path=resolved_lockfile,
+        workspace_root=workspace_root,
+    )
+
+    incidents: list[SemanticIncidentIdentity] = []
+    handoffs: list[SemanticHandoffIdentity] = []
+    for item in run.enrichments:
+        if item.aggregate is not None:
+            agg = item.aggregate
+            incidents.append(
+                SemanticIncidentIdentity(
+                    tenant_id=agg.tenant_id,
+                    incident_id=agg.incident_id,
+                    revision=agg.revision,
+                    revision_fingerprint=agg.revision_fingerprint,
+                    membership_fingerprint=compute_membership_fingerprint(agg),
+                    aggregate_sha256=hashlib.sha256(
+                        serialize_incident_aggregate(agg)
+                    ).hexdigest(),
+                )
+            )
+        if item.handoff is not None:
+            handoff = item.handoff
+            handoffs.append(
+                SemanticHandoffIdentity(
+                    incident_id=handoff.incident.incident_id,
+                    revision=handoff.incident.revision,
+                    handoff_id=handoff.handoff_id,
+                    handoff_fingerprint=handoff.handoff_fingerprint,
+                    blast_context_fingerprint=handoff.topology_context.context_fingerprint,
+                )
+            )
+
+    semantic_outputs = build_verified_semantic_outputs(
+        incidents=incidents,
+        handoffs=handoffs,
+        publications=(),
+        evaluation_semantic_sha256=compute_evaluation_run_semantic_sha256(run),
+    )
+
+    ledger = CorrelationReproducibilityLedger(
+        code_identity=code_before,
+        code_identity_after=code_after,
+        input_identity=input_identity,
+        execution_pins=execution_pins,
+        dependency_identity=dependency_identity,
+        semantic_outputs=semantic_outputs,
+    )
+    timing = extract_evaluation_timing_observation(
+        run, supervisor_latency_ms=supervisor_latency_ms
+    )
+    return EvaluationReproducibilityRecord(
+        ledger=ledger,
+        git_identity=resolved_git,
+        timing=timing,
+    )
+
+
+def serialize_evaluation_reproducibility_record(
+    record: EvaluationReproducibilityRecord,
+) -> bytes:
+    """Serialize an evaluation reproducibility record to canonical UTF-8 JSON bytes."""
+    if not isinstance(record, EvaluationReproducibilityRecord):
+        raise TypeError("record must be an EvaluationReproducibilityRecord")
+    fresh = EvaluationReproducibilityRecord.model_validate(
+        record.model_dump(mode="python")
+    )
+    encoded = json.dumps(
+        fresh.model_dump(mode="json"),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode("utf-8")
+    if len(encoded) > MAX_LEDGER_SERIALIZED_BYTES:
+        raise EvaluationContractError(
+            "Evaluation reproducibility record exceeds byte cap"
+        )
+    return encoded
+
+
+def deserialize_evaluation_reproducibility_record(
+    raw: bytes,
+) -> EvaluationReproducibilityRecord:
+    """Strictly deserialize an evaluation reproducibility record."""
+    if type(raw) is not bytes or len(raw) > MAX_LEDGER_SERIALIZED_BYTES:  # noqa: E721
+        raise EvaluationContractError(
+            "Bounded UTF-8 bytes required for reproducibility record"
+        )
+
+    def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate JSON key")
+            result[key] = value
+        return result
+
+    def _reject_nonfinite(_value: str) -> None:
+        raise ValueError("Non-finite JSON constant")
+
+    try:
+        parsed = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_unique_pairs,
+            parse_constant=_reject_nonfinite,
+        )
+        if type(parsed) is not dict:  # noqa: E721
+            raise ValueError("Reproducibility record JSON must be an object")
+        return EvaluationReproducibilityRecord.model_validate_json(raw)
+    except Exception as exc:
+        raise EvaluationContractError(
+            "Invalid serialized evaluation reproducibility record"
+        ) from exc
+
+
+def compare_evaluation_reproducibility(
+    expected: EvaluationReproducibilityRecord,
+    candidate: EvaluationReproducibilityRecord,
+    *,
+    require_same_platform: bool = False,
+) -> EvaluationReproducibilityComparison:
+    """Compare two evaluation reproducibility records while keeping timing visible."""
+    if not isinstance(expected, EvaluationReproducibilityRecord) or not isinstance(
+        candidate, EvaluationReproducibilityRecord
+    ):
+        raise TypeError(
+            "expected and candidate must be EvaluationReproducibilityRecord"
+        )
+    ledger_cmp = compare_correlation_reproducibility(
+        expected.ledger,
+        candidate.ledger,
+        require_same_platform=require_same_platform,
+    )
+    git_matched = expected.git_identity == candidate.git_identity
+    mismatches = list(ledger_cmp.mismatches)
+    if not git_matched:
+        mismatches.append("git_identity")
+
+    wall_delta = (
+        candidate.timing.worker_wall_elapsed_ns - expected.timing.worker_wall_elapsed_ns
+    )
+    compute_delta = (
+        candidate.timing.controlled_compute_ns - expected.timing.controlled_compute_ns
+        if candidate.timing.controlled_compute_ns is not None
+        and expected.timing.controlled_compute_ns is not None
+        else None
+    )
+    enrichment_delta = (
+        candidate.timing.enrichment_ns - expected.timing.enrichment_ns
+        if candidate.timing.enrichment_ns is not None
+        and expected.timing.enrichment_ns is not None
+        else None
+    )
+    sup_delta = (
+        candidate.timing.supervisor_latency_ms - expected.timing.supervisor_latency_ms
+        if candidate.timing.supervisor_latency_ms is not None
+        and expected.timing.supervisor_latency_ms is not None
+        else None
+    )
+    timing_diff = (
+        wall_delta != 0
+        or candidate.timing.controlled_compute_ns
+        != expected.timing.controlled_compute_ns
+        or candidate.timing.enrichment_ns != expected.timing.enrichment_ns
+        or candidate.timing.supervisor_latency_ms
+        != expected.timing.supervisor_latency_ms
+        or candidate.timing.utc_start != expected.timing.utc_start
+        or candidate.timing.utc_end != expected.timing.utc_end
+    )
+    return EvaluationReproducibilityComparison(
+        ledger_comparison=ledger_cmp,
+        git_identity_matched=git_matched,
+        equivalent=ledger_cmp.equivalent and git_matched,
+        timing_delta=EvaluationTimingDelta(
+            timing_differences_observed=timing_diff,
+            worker_wall_delta_ns=wall_delta,
+            controlled_compute_delta_ns=compute_delta,
+            enrichment_delta_ns=enrichment_delta,
+            supervisor_latency_delta_ms=sup_delta,
+        ),
+        mismatches=tuple(mismatches),
+    )
+
+
+def require_evaluation_reproducibility(
+    expected: EvaluationReproducibilityRecord,
+    candidate: EvaluationReproducibilityRecord,
+    *,
+    require_same_platform: bool = False,
+) -> EvaluationReproducibilityComparison:
+    """Assert evaluation reproducibility across code/inputs/pins/deps/git/semantics."""
+    result = compare_evaluation_reproducibility(
+        expected, candidate, require_same_platform=require_same_platform
+    )
+    if not result.equivalent:
+        raise CorrelationReproducibilityError(
+            "Evaluation reproducibility verification failed across dimensions: "
+            + ", ".join(result.mismatches)
+        )
+    return result

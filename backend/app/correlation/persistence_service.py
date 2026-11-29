@@ -7,9 +7,10 @@ aggregate transition service and tenant-scoped PostgreSQL repository.
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import re
-from typing import TYPE_CHECKING
+import time
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import text
@@ -32,9 +33,20 @@ from app.correlation.errors import (
 )
 from app.correlation.grouping import CorrelationGroup, GroupingMemberReference
 from app.correlation.identity import derive_incident_id
-from app.correlation.models import CorrelationWindowState, IncidentAggregate
+from app.correlation.models import (
+    CorrelationWindowState,
+    IncidentAggregate,
+    TopologySnapshotReference,
+)
 from app.correlation.persistence_repository import (
     SqlAlchemyIncidentPersistenceRepository,
+)
+from app.correlation.observability import (
+    CorrelationObservabilityCollector,
+    CorrelationStage,
+    ExecutionMode,
+    _incident_observation_fields,
+    _record_operational_observation,
 )
 
 if TYPE_CHECKING:
@@ -348,6 +360,107 @@ async def _resolve_and_lock_target(
         current_aggregate = persisted_state.aggregate
 
     return target_id, had_membership, current_aggregate
+
+
+async def observe_persist_incident_atomic(
+    *,
+    group: CorrelationGroup,
+    signal_inputs: Mapping[UUID, AnomalyCorrelationInput],
+    desired_state: CorrelationWindowState,
+    processing_time: datetime,
+    tenant_id: UUID,
+    session_factory: async_sessionmaker[AsyncSession],
+    expected_revision: int | None = None,
+    expected_revision_fingerprint: str | None = None,
+    observability: CorrelationObservabilityCollector | None = None,
+    code_revision: str | None = None,
+    correlation_id: str | None = None,
+    observability_topology: TopologySnapshotReference | None = None,
+) -> IncidentAggregationResult:
+    """Observe the transaction only after its commit/rollback has settled."""
+    if observability is not None and not isinstance(
+        observability, CorrelationObservabilityCollector
+    ):
+        raise TypeError(
+            "observability must be a CorrelationObservabilityCollector or None"
+        )
+    started_at, started_mono = datetime.now(timezone.utc), time.monotonic()
+    fields: dict[str, Any] = {}
+    if observability is not None:
+        try:
+            first = next(iter(signal_inputs.values()))
+            fields = dict(
+                correlation_id=(
+                    correlation_id
+                    if correlation_id is not None
+                    else str(first.lineage.run_id)
+                ),
+                tenant_id=tenant_id,
+                environment=first.signal.environment,
+                run_id=first.lineage.run_id,
+                scenario_id=first.lineage.scenario_id,
+                scenario_version=first.lineage.scenario_version,
+                seed=first.lineage.seed,
+                reproducibility_key=first.lineage.reproducibility_key,
+                config_version=group.policy_version,
+                config_fingerprint=group.configuration_fingerprint,
+                topology_id=(
+                    observability_topology.topology_id
+                    if observability_topology
+                    else None
+                ),
+                topology_version=(
+                    observability_topology.topology_version
+                    if observability_topology
+                    else None
+                ),
+                topology_snapshot_fingerprint=(
+                    group.topology_snapshot_fingerprint
+                    if observability_topology
+                    else None
+                ),
+                code_revision=code_revision,
+                execution_mode=ExecutionMode.LIVE,
+            )
+        except Exception:
+            fields = {}
+    try:
+        result = await persist_incident_atomic(
+            group=group,
+            signal_inputs=signal_inputs,
+            desired_state=desired_state,
+            processing_time=processing_time,
+            tenant_id=tenant_id,
+            session_factory=session_factory,
+            expected_revision=expected_revision,
+            expected_revision_fingerprint=expected_revision_fingerprint,
+        )
+    except BaseException as exc:
+        _record_operational_observation(
+            observability,
+            stage=CorrelationStage.PERSISTENCE,
+            started_at=started_at,
+            started_mono=started_mono,
+            fields=fields,
+            error=exc,
+        )
+        raise
+    if observability is not None:
+        fields = _incident_observation_fields(result.aggregate, **fields)
+        _record_operational_observation(
+            observability,
+            stage=CorrelationStage.PERSISTENCE,
+            started_at=started_at,
+            started_mono=started_mono,
+            fields=fields,
+            metrics=dict(
+                incident_revision=result.aggregate.revision,
+                dml_performed=result.material_update,
+                signal_count=len(result.aggregate.signal_references),
+                timeline_event_count=len(result.timeline_events),
+            ),
+        )
+    return result
 
 
 async def persist_incident_atomic(

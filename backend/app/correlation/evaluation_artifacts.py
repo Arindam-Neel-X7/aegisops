@@ -22,6 +22,10 @@ from typing import Any, Iterable
 
 from app.correlation import evaluation as e
 from app.correlation import evaluation_metrics as metrics
+from app.correlation.observability import (
+    CorrelationObservabilityCollector,
+    ExecutionMode,
+)
 
 ARTIFACTS = (
     "config.json",
@@ -556,7 +560,7 @@ def _svg(config: dict, p: dict, quality: bool) -> bytes:
     return _bounded(parts(), 1 << 20)
 
 
-def render_artifacts(
+def _render_artifacts_impl(
     config_raw: bytes,
     runtime_raw: bytes,
     truth_raw: bytes,
@@ -565,7 +569,7 @@ def render_artifacts(
     *,
     expected_config_sha256: str,
     expected_raw_sha256: str,
-) -> dict[str, bytes]:
+) -> tuple[dict[str, bytes], str, int | None]:
     comparison = metrics.calculate_comparison(
         config_raw,
         runtime_raw,
@@ -608,6 +612,85 @@ def render_artifacts(
     files["manifest.json"] = _json(manifest, 1 << 20)
     _verifier()["verify_artifact_bytes"](
         files, expected_config_sha256, expected_raw_sha256
+    )
+    seed_val = config.get("seed")
+    return (
+        files,
+        str(config["source_revision"]),
+        seed_val if type(seed_val) is int else None,
+    )
+
+
+def render_artifacts(
+    config_raw: bytes,
+    runtime_raw: bytes,
+    truth_raw: bytes,
+    topology_raw: bytes,
+    raw_outcomes: bytes,
+    *,
+    expected_config_sha256: str,
+    expected_raw_sha256: str,
+    observability: CorrelationObservabilityCollector | None = None,
+    code_revision: str | None = None,
+    correlation_id: str | None = None,
+    package_id: str | None = None,
+    package_version: str | None = None,
+) -> dict[str, bytes]:
+    collector = e._validate_observability_collector(observability)
+    started_at = datetime.now(timezone.utc)
+    started_mono = time.monotonic()
+    cfg_prefix = e._config_sha_prefix(expected_config_sha256)
+    obs_fields = e._evaluation_observation_fields(
+        execution_mode=ExecutionMode.EVALUATION_RENDERING,
+        correlation_id=correlation_id,
+        default_correlation_id=f"evaluation-rendering:{cfg_prefix}",
+        code_revision=code_revision,
+        default_code_revision=e.SOURCE_REVISION,
+        package_id=package_id,
+        package_version=package_version,
+        config_version=e.SCHEMA_VERSION,
+        config_fingerprint=expected_config_sha256,
+    )
+    try:
+        files, source_revision, seed = _render_artifacts_impl(
+            config_raw,
+            runtime_raw,
+            truth_raw,
+            topology_raw,
+            raw_outcomes,
+            expected_config_sha256=expected_config_sha256,
+            expected_raw_sha256=expected_raw_sha256,
+        )
+    except Exception as exc:
+        e._record_evaluation_observation(
+            collector,
+            started_at=started_at,
+            started_mono=started_mono,
+            fields=obs_fields,
+            error=exc,
+        )
+        raise
+    obs_fields = e._evaluation_observation_fields(
+        execution_mode=ExecutionMode.EVALUATION_RENDERING,
+        correlation_id=correlation_id,
+        default_correlation_id=f"evaluation-rendering:{cfg_prefix}",
+        code_revision=code_revision,
+        default_code_revision=source_revision,
+        package_id=package_id,
+        package_version=package_version,
+        config_version=e.SCHEMA_VERSION,
+        config_fingerprint=expected_config_sha256,
+        seed=seed,
+    )
+    e._record_evaluation_observation(
+        collector,
+        started_at=started_at,
+        started_mono=started_mono,
+        fields=obs_fields,
+        metrics={
+            "artifact_count": len(files),
+            "terminal_status": "SUCCESS",
+        },
     )
     return files
 
@@ -665,14 +748,14 @@ def _write(path: Path, raw: bytes) -> None:
         stream.write(raw)
 
 
-def publish_artifacts(
+def _publish_artifacts_impl(
     files: dict[str, bytes],
     destination: Path,
     receipt_path: Path,
     *,
     expected_config_sha256: str,
     expected_raw_sha256: str,
-) -> dict:
+) -> tuple[dict, str, int]:
     if os.name != "nt":
         raise e.EvaluationContractError(
             "Publication requires native Windows no-replace directory rename"
@@ -818,4 +901,74 @@ def publish_artifacts(
         raise e.EvaluationContractError(
             "Published package failed post validation; package and failure receipt preserved"
         )
+    return receipt, config.source_revision, config.seed
+
+
+def publish_artifacts(
+    files: dict[str, bytes],
+    destination: Path,
+    receipt_path: Path,
+    *,
+    expected_config_sha256: str,
+    expected_raw_sha256: str,
+    observability: CorrelationObservabilityCollector | None = None,
+    code_revision: str | None = None,
+    correlation_id: str | None = None,
+    package_id: str | None = None,
+    package_version: str | None = None,
+) -> dict:
+    collector = e._validate_observability_collector(observability)
+    started_at = datetime.now(timezone.utc)
+    started_mono = time.monotonic()
+    cfg_prefix = e._config_sha_prefix(expected_config_sha256)
+    obs_fields = e._evaluation_observation_fields(
+        execution_mode=ExecutionMode.EVALUATION_PUBLICATION,
+        correlation_id=correlation_id,
+        default_correlation_id=f"evaluation-publication:{cfg_prefix}",
+        code_revision=code_revision,
+        default_code_revision=e.SOURCE_REVISION,
+        package_id=package_id,
+        package_version=package_version,
+        config_version=e.SCHEMA_VERSION,
+        config_fingerprint=expected_config_sha256,
+    )
+    try:
+        receipt, source_revision, seed = _publish_artifacts_impl(
+            files,
+            destination,
+            receipt_path,
+            expected_config_sha256=expected_config_sha256,
+            expected_raw_sha256=expected_raw_sha256,
+        )
+    except Exception as exc:
+        e._record_evaluation_observation(
+            collector,
+            started_at=started_at,
+            started_mono=started_mono,
+            fields=obs_fields,
+            error=exc,
+        )
+        raise
+    obs_fields = e._evaluation_observation_fields(
+        execution_mode=ExecutionMode.EVALUATION_PUBLICATION,
+        correlation_id=correlation_id,
+        default_correlation_id=f"evaluation-publication:{cfg_prefix}",
+        code_revision=code_revision,
+        default_code_revision=source_revision,
+        package_id=package_id,
+        package_version=package_version,
+        config_version=e.SCHEMA_VERSION,
+        config_fingerprint=expected_config_sha256,
+        seed=seed,
+    )
+    e._record_evaluation_observation(
+        collector,
+        started_at=started_at,
+        started_mono=started_mono,
+        fields=obs_fields,
+        metrics={
+            "artifact_count": len(ARTIFACTS),
+            "terminal_status": "SUCCESS",
+        },
+    )
     return receipt

@@ -82,6 +82,25 @@ from app.correlation.consumer import (
 from app.correlation.dispatch_repository import (
     verify_runtime_role_and_isolation,
 )
+from app.correlation.observability import (
+    CorrelationFailureCategory,
+    CorrelationFailureRecord,
+    CorrelationObservabilityCollector,
+    CorrelationObservabilityContext,
+    CorrelationOperationRecord,
+    CorrelationStage,
+    ExecutionMode,
+    MAX_SHUTDOWN_TIMEOUT_SECONDS,
+    MIN_SHUTDOWN_TIMEOUT_SECONDS,
+    OperationStatus,
+    StageMetrics,
+    check_correlation_observability_readiness,
+    classify_correlation_exception,
+    safe_exception_message,
+    safe_exception_type,
+    _incident_observation_fields,
+    _record_operational_observation,
+)
 from app.correlation.dispatch_service import (
     DEFAULT_CLAIM_LEASE_SECONDS,
     DEFAULT_LEASE_SETTLEMENT_MARGIN_SECONDS,
@@ -1688,17 +1707,28 @@ async def check_correlation_runtime_readiness(
     kafka_consumer_factory: Callable[..., Any] | None = None,
     verify_db_fn: VerifyRoleFn | None = None,
     timeout_seconds: float = 5.0,
+    observability: CorrelationObservabilityCollector | None = None,
 ) -> CorrelationRuntimeReadiness:
     """Non-destructive readiness probe across PostgreSQL, Kafka, and pinned topology.
 
     Does not modify existing ``/ready`` or ``/ready/telemetry`` endpoints and
-    does not activate any consumer loop or Phase 5 workflow.
+    does not activate any consumer loop or Phase 5 workflow. When an optional
+    ``observability`` collector is supplied, its non-blocking evidence health is
+    attached under ``components["observability"]`` without emitting stage
+    records or altering core business readiness (``ready``, ``status``, or
+    ``error_codes``).
     """
     if not _is_finite_number(timeout_seconds) or not (
         0.1 <= float(timeout_seconds) <= 60.0
     ):
         raise RuntimeConfigurationError(
             "timeout_seconds must be a finite number in 0.1..60.0"
+        )
+    if observability is not None and not isinstance(
+        observability, CorrelationObservabilityCollector
+    ):
+        raise TypeError(
+            "observability must be a CorrelationObservabilityCollector or None"
         )
 
     errors: list[str] = []
@@ -1800,6 +1830,10 @@ async def check_correlation_runtime_readiness(
             "observed_fingerprint": observed_topo_fp,
         },
     }
+    if observability is not None:
+        components["observability"] = check_correlation_observability_readiness(
+            observability
+        ).model_dump(mode="json")
     return CorrelationRuntimeReadiness(
         ready=all_ready,
         status="ready" if all_ready else "not_ready",
@@ -1818,6 +1852,8 @@ class _AuthenticatedDelivery:
     planned: PlannedSourceRecord
     correlation_input: AnomalyCorrelationInput
     from_history_reader: bool
+    authentication_started_at: datetime
+    authentication_elapsed_seconds: float
 
 
 @dataclass
@@ -1896,6 +1932,9 @@ class CorrelationRuntimeCoordinator:
         dedupe_store: AnomalyDedupeStore | None = None,
         persistence_repo_factory: PersistenceRepoFactory | None = None,
         verify_role_fn: VerifyRoleFn | None = None,
+        observability: CorrelationObservabilityCollector | None = None,
+        code_revision: str | None = None,
+        correlation_id: str | None = None,
     ) -> None:
         if session_factory is None or not callable(session_factory):
             raise RuntimeConfigurationError("session_factory must be callable")
@@ -1910,6 +1949,12 @@ class CorrelationRuntimeCoordinator:
         if not isinstance(expected_topology, TopologySnapshotReference):
             raise RuntimeConfigurationError(
                 "expected_topology must be a TopologySnapshotReference"
+            )
+        if observability is not None and not isinstance(
+            observability, CorrelationObservabilityCollector
+        ):
+            raise TypeError(
+                "observability must be a CorrelationObservabilityCollector or None"
             )
 
         effective_config = config if config is not None else CorrelationRuntimeConfig()
@@ -1959,6 +2004,10 @@ class CorrelationRuntimeCoordinator:
             if verify_role_fn is not None
             else verify_runtime_role_and_isolation
         )
+        self._observability: CorrelationObservabilityCollector | None = observability
+        self._code_revision: str | None = code_revision
+        self._correlation_id: str | None = correlation_id
+        self._observability_flush_task: asyncio.Future[None] | None = None
 
         self._state: CorrelationRuntimeState = CorrelationRuntimeState.CREATED
         self._pinned_snapshot: TopologySnapshot | None = None
@@ -2031,6 +2080,111 @@ class CorrelationRuntimeCoordinator:
         """Rebalance callback tracking assignment epochs (reassignment during a run fences commits)."""
         self._rebalance_generation += 1
 
+    def _build_obs_context(
+        self, **fields: Any
+    ) -> CorrelationObservabilityContext | None:
+        """Build a strict observability context best-effort without affecting control flow."""
+        if self._observability is None:
+            return None
+        try:
+            return CorrelationObservabilityContext.model_validate(fields)
+        except Exception:
+            # Provenance is evidence: never replace a business result or exception.
+            return None
+
+    def _record_obs_operation(
+        self,
+        *,
+        stage: CorrelationStage,
+        status: OperationStatus,
+        started_at: datetime,
+        started_mono: float,
+        context: CorrelationObservabilityContext | None,
+        metrics: StageMetrics | None = None,
+        prior_elapsed_seconds: float = 0.0,
+    ) -> None:
+        if self._observability is None:
+            return
+        completed_mono = time.monotonic()
+        completed_at = max(datetime.now(timezone.utc), started_at)
+        latency_ms = max(
+            0.0, (completed_mono - started_mono + prior_elapsed_seconds) * 1000.0
+        )
+        try:
+            self._observability.record_operation(
+                CorrelationOperationRecord(
+                    stage=stage,
+                    status=status,
+                    started_at=started_at,
+                    completed_at=completed_at,
+                    latency_ms=latency_ms,
+                    context=context,
+                    metrics=metrics,
+                )
+            )
+        except Exception as obs_exc:
+            self._observability._record_sink_exception(obs_exc)
+
+    def _record_obs_failure(
+        self,
+        *,
+        stage: CorrelationStage,
+        started_at: datetime,
+        started_mono: float,
+        context: CorrelationObservabilityContext | None,
+        exc: BaseException,
+        category: CorrelationFailureCategory | None = None,
+        metrics: StageMetrics | None = None,
+        prior_elapsed_seconds: float = 0.0,
+    ) -> None:
+        if self._observability is None:
+            return
+        completed_mono = time.monotonic()
+        completed_at = max(datetime.now(timezone.utc), started_at)
+        latency_ms = max(
+            0.0, (completed_mono - started_mono + prior_elapsed_seconds) * 1000.0
+        )
+        if metrics is None:
+            self._observability._record_failure_pair(
+                stage=stage,
+                category=category,
+                started_at=started_at,
+                completed_at=completed_at,
+                latency_ms=latency_ms,
+                context=context,
+                exc=exc,
+            )
+            return
+        try:
+            resolved_category = (
+                category
+                if category is not None
+                else classify_correlation_exception(stage, exc)
+            )
+            self._observability.record_operation(
+                CorrelationOperationRecord(
+                    stage=stage,
+                    status=OperationStatus.FAILURE,
+                    started_at=started_at,
+                    completed_at=completed_at,
+                    latency_ms=latency_ms,
+                    context=context,
+                    metrics=metrics,
+                )
+            )
+            self._observability.record_failure(
+                CorrelationFailureRecord(
+                    stage=stage,
+                    category=resolved_category,
+                    failure_type=safe_exception_type(exc),
+                    failure_message=safe_exception_message(exc),
+                    observed_at=completed_at,
+                    context=context,
+                )
+            )
+        except Exception as obs_exc:
+            self._observability._record_sink_exception(obs_exc)
+
     async def start(self, *, _deadline: float | None = None) -> TopologySnapshot:
         """Initialize pinned topology and owned Kafka handles (idempotent when READY)."""
         if self._state is CorrelationRuntimeState.READY:
@@ -2043,16 +2197,60 @@ class CorrelationRuntimeCoordinator:
 
         self._state = CorrelationRuntimeState.STARTING
         try:
-            topo_coro = self._topology_provider.get_snapshot(
-                expected_version=self._expected_topology.topology_version
-            )
-            snapshot = (
-                await self._await_before_deadline(topo_coro, deadline=_deadline)
-                if _deadline is not None
-                else await topo_coro
-            )
-            _verify_pinned_topology(snapshot, self._expected_topology)
+            topo_started_at = datetime.now(timezone.utc)
+            topo_started_mono = time.monotonic()
+            try:
+                topo_coro = self._topology_provider.get_snapshot(
+                    expected_version=self._expected_topology.topology_version
+                )
+                snapshot = (
+                    await self._await_before_deadline(topo_coro, deadline=_deadline)
+                    if _deadline is not None
+                    else await topo_coro
+                )
+                _verify_pinned_topology(snapshot, self._expected_topology)
+            except BaseException as topo_exc:
+                if self._observability is not None:
+                    topo_fail_ctx = self._build_obs_context(
+                        correlation_id=self._correlation_id,
+                        topology_id=self._expected_topology.topology_id,
+                        topology_version=self._expected_topology.topology_version,
+                        topology_snapshot_fingerprint=(
+                            self._expected_topology.snapshot_fingerprint
+                        ),
+                        code_revision=self._code_revision,
+                        execution_mode=ExecutionMode.LIVE,
+                    )
+                    self._record_obs_failure(
+                        stage=CorrelationStage.TOPOLOGY_SNAPSHOT,
+                        started_at=topo_started_at,
+                        started_mono=topo_started_mono,
+                        context=topo_fail_ctx,
+                        exc=topo_exc,
+                        category=CorrelationFailureCategory.TOPOLOGY_FAILURE,
+                    )
+                raise
             self._pinned_snapshot = snapshot
+            if self._observability is not None:
+                topo_ok_ctx = self._build_obs_context(
+                    correlation_id=self._correlation_id,
+                    topology_id=snapshot.version.topology_id,
+                    topology_version=snapshot.version.topology_version,
+                    topology_snapshot_fingerprint=snapshot.snapshot_fingerprint,
+                    code_revision=self._code_revision,
+                    execution_mode=ExecutionMode.LIVE,
+                )
+                self._record_obs_operation(
+                    stage=CorrelationStage.TOPOLOGY_SNAPSHOT,
+                    status=OperationStatus.SUCCESS,
+                    started_at=topo_started_at,
+                    started_mono=topo_started_mono,
+                    context=topo_ok_ctx,
+                    metrics=StageMetrics(
+                        node_count=len(snapshot.nodes),
+                        edge_count=len(snapshot.edges),
+                    ),
+                )
 
             if self._caller_consumer is not None:
                 self._active_consumer = self._caller_consumer
@@ -2286,6 +2484,33 @@ class CorrelationRuntimeCoordinator:
         closed_consumer, closed_history = await self._close_owned_handles_best_effort(
             deadline=shutdown_deadline
         )
+        if self._observability is not None:
+            remaining = shutdown_deadline - time.monotonic()
+            if remaining >= MIN_SHUTDOWN_TIMEOUT_SECONDS:
+                flush_timeout = min(remaining, MAX_SHUTDOWN_TIMEOUT_SECONDS)
+                try:
+                    # Keep one owned task, including slow cancellation cleanup;
+                    # repeated shutdown must not accumulate observer flushes.
+                    if self._observability_flush_task is None:
+                        self._observability_flush_task = asyncio.ensure_future(
+                            self._observability.aflush(timeout_seconds=flush_timeout)
+                        )
+                    _, _, flush_error = await _await_task_bounded(
+                        self._observability_flush_task,
+                        deadline=shutdown_deadline,
+                        pending=self._pending_operations,
+                    )
+                    if flush_error is not None:
+                        self._observability._record_sink_exception(flush_error)
+                except asyncio.CancelledError:
+                    # Child self-cancellation is returned by the bounded helper.
+                    # Only actual cancellation of this caller controls shutdown.
+                    caller = asyncio.current_task()
+                    if caller is not None and caller.cancelling():
+                        self._state = CorrelationRuntimeState.STOPPED
+                        raise
+                except Exception:
+                    pass
         self._state = CorrelationRuntimeState.STOPPED
 
         if commit_error is not None:
@@ -2390,56 +2615,82 @@ class CorrelationRuntimeCoordinator:
         planned: PlannedSourceRecord,
         *,
         from_history_reader: bool,
+        obs_run_fields: Mapping[str, Any] | None = None,
     ) -> _AuthenticatedDelivery:
         """Verify exact key/value/headers digests and decoded signal against the pinned plan."""
+        started_at = datetime.now(timezone.utc)
+        started_mono = time.monotonic()
         ptr = f"/source_records/{planned.index}"
         try:
-            digests = compute_source_record_digests(record)
-        except Exception as exc:
-            raise RuntimeRecoveryInputError(
-                "Pinned source record headers failed validation",
-                pointer=f"{ptr}/headers_sha256",
-            ) from exc
+            try:
+                digests = compute_source_record_digests(record)
+            except Exception as exc:
+                raise RuntimeRecoveryInputError(
+                    "Pinned source record headers failed validation",
+                    pointer=f"{ptr}/headers_sha256",
+                ) from exc
 
-        if digests.key_sha256 != planned.key_sha256:
-            raise RuntimeRecoveryInputError(
-                "Authenticated source key_sha256 differs from plan",
-                pointer=f"{ptr}/key_sha256",
-            )
-        if digests.value_sha256 != planned.value_sha256:
-            raise RuntimeRecoveryInputError(
-                "Authenticated source value_sha256 differs from plan",
-                pointer=f"{ptr}/value_sha256",
-            )
-        if digests.headers_sha256 != planned.headers_sha256:
-            raise RuntimeRecoveryInputError(
-                "Authenticated source headers_sha256 differs from plan",
-                pointer=f"{ptr}/headers_sha256",
-            )
+            if digests.key_sha256 != planned.key_sha256:
+                raise RuntimeRecoveryInputError(
+                    "Authenticated source key_sha256 differs from plan",
+                    pointer=f"{ptr}/key_sha256",
+                )
+            if digests.value_sha256 != planned.value_sha256:
+                raise RuntimeRecoveryInputError(
+                    "Authenticated source value_sha256 differs from plan",
+                    pointer=f"{ptr}/value_sha256",
+                )
+            if digests.headers_sha256 != planned.headers_sha256:
+                raise RuntimeRecoveryInputError(
+                    "Authenticated source headers_sha256 differs from plan",
+                    pointer=f"{ptr}/headers_sha256",
+                )
 
-        try:
-            corr_input, _, _ = self._decode_anomaly_record(record)
-        except Exception as exc:
-            raise RuntimeRecoveryInputError(
-                "Pinned source record failed canonical anomaly decoding",
-                pointer=ptr,
-            ) from exc
+            try:
+                corr_input, _, _ = self._decode_anomaly_record(record)
+            except Exception as exc:
+                raise RuntimeRecoveryInputError(
+                    "Pinned source record failed canonical anomaly decoding",
+                    pointer=ptr,
+                ) from exc
 
-        if corr_input.signal.signal_id != planned.signal_id:
-            raise RuntimeRecoveryInputError(
-                "Authenticated source signal_id differs from plan",
-                pointer=f"{ptr}/signal_id",
-            )
-        if corr_input.semantic_fingerprint != planned.semantic_fingerprint:
-            raise RuntimeRecoveryInputError(
-                "Authenticated source semantic_fingerprint differs from plan",
-                pointer=f"{ptr}/semantic_fingerprint",
-            )
+            if corr_input.signal.signal_id != planned.signal_id:
+                raise RuntimeRecoveryInputError(
+                    "Authenticated source signal_id differs from plan",
+                    pointer=f"{ptr}/signal_id",
+                )
+            if corr_input.semantic_fingerprint != planned.semantic_fingerprint:
+                raise RuntimeRecoveryInputError(
+                    "Authenticated source semantic_fingerprint differs from plan",
+                    pointer=f"{ptr}/semantic_fingerprint",
+                )
+        except BaseException as exc:
+            if self._observability is not None:
+                auth_fields: dict[str, Any] = dict(obs_run_fields or ())
+                auth_fields.update(
+                    signal_id=planned.signal_id,
+                    signal_fingerprint=planned.semantic_fingerprint,
+                    execution_mode=(
+                        ExecutionMode.HISTORY_REREAD
+                        if from_history_reader
+                        else ExecutionMode.LIVE
+                    ),
+                )
+                self._record_obs_failure(
+                    stage=CorrelationStage.ANOMALY_INTAKE,
+                    started_at=started_at,
+                    started_mono=started_mono,
+                    context=self._build_obs_context(**auth_fields),
+                    exc=exc,
+                )
+            raise
 
         return _AuthenticatedDelivery(
             planned=planned,
             correlation_input=corr_input,
             from_history_reader=from_history_reader,
+            authentication_started_at=started_at,
+            authentication_elapsed_seconds=max(0.0, time.monotonic() - started_mono),
         )
 
     async def _handle_unplanned_malformed_record(
@@ -2449,8 +2700,21 @@ class CorrelationRuntimeCoordinator:
         *,
         tracker: PartitionOffsetTracker,
         quarantined_out: list[QuarantinedInputOutcome],
+        obs_run_fields: Mapping[str, Any] | None = None,
+        obs_started_at: datetime | None = None,
+        obs_started_mono: float | None = None,
     ) -> None:
         """Quarantine malformed unplanned input if sink is configured; otherwise fail closed."""
+        started_at = obs_started_at or datetime.now(timezone.utc)
+        started_mono = (
+            obs_started_mono if obs_started_mono is not None else time.monotonic()
+        )
+        malformed_ctx: CorrelationObservabilityContext | None = None
+        if self._observability is not None:
+            m_fields: dict[str, Any] = dict(obs_run_fields or ())
+            m_fields["execution_mode"] = ExecutionMode.UNPLANNED_MALFORMED
+            malformed_ctx = self._build_obs_context(**m_fields)
+
         failure_stage = "deserialization"
         if isinstance(
             exc,
@@ -2475,6 +2739,19 @@ class CorrelationRuntimeCoordinator:
                 f"rejected ({failure_stage}: {type(exc).__name__})"
             )
             err.__cause__ = exc
+            if self._observability is not None:
+                self._record_obs_failure(
+                    stage=CorrelationStage.ANOMALY_INTAKE,
+                    started_at=started_at,
+                    started_mono=started_mono,
+                    context=malformed_ctx,
+                    exc=err,
+                    metrics=StageMetrics(
+                        validated_count=0,
+                        deduplicated_count=0,
+                        quarantined_count=0,
+                    ),
+                )
             raise err from exc
 
         kafka_ts = record.timestamp if record.timestamp is not None else 0
@@ -2491,7 +2768,36 @@ class CorrelationRuntimeCoordinator:
             headers=encode_headers(record.headers),
             consumer_group=self._config.consumer_group_id,
         )
-        await self._quarantine_sink.quarantine(q_record)
+        try:
+            await self._quarantine_sink.quarantine(q_record)
+        except BaseException as q_exc:
+            if self._observability is not None:
+                self._record_obs_failure(
+                    stage=CorrelationStage.ANOMALY_INTAKE,
+                    started_at=started_at,
+                    started_mono=started_mono,
+                    context=malformed_ctx,
+                    exc=q_exc,
+                    metrics=StageMetrics(
+                        validated_count=0,
+                        deduplicated_count=0,
+                        quarantined_count=0,
+                    ),
+                )
+            raise
+        if self._observability is not None:
+            self._record_obs_failure(
+                stage=CorrelationStage.ANOMALY_INTAKE,
+                started_at=started_at,
+                started_mono=started_mono,
+                context=malformed_ctx,
+                exc=exc,
+                metrics=StageMetrics(
+                    validated_count=0,
+                    deduplicated_count=0,
+                    quarantined_count=1,
+                ),
+            )
         tp = TopicPartition(record.topic, record.partition)
         tracker.observe(
             tp,
@@ -2519,10 +2825,36 @@ class CorrelationRuntimeCoordinator:
         needed: Sequence[PlannedSourceRecord],
         *,
         deadline: float,
+        obs_run_fields: Mapping[str, Any] | None = None,
     ) -> dict[str, _AuthenticatedDelivery]:
         """Fetch already-committed historical coordinates without any group commits."""
         if not needed:
             return {}
+
+        def _record_history_fail(
+            exc: BaseException,
+            *,
+            planned_rec: PlannedSourceRecord | None = None,
+            started_at: datetime,
+            started_mono: float,
+        ) -> None:
+            if self._observability is None:
+                return
+            h_fields: dict[str, Any] = dict(obs_run_fields or ())
+            h_fields["execution_mode"] = ExecutionMode.HISTORY_REREAD
+            if planned_rec is not None:
+                h_fields["signal_id"] = planned_rec.signal_id
+                h_fields["signal_fingerprint"] = planned_rec.semantic_fingerprint
+            self._record_obs_failure(
+                stage=CorrelationStage.ANOMALY_INTAKE,
+                started_at=started_at,
+                started_mono=started_mono,
+                context=self._build_obs_context(**h_fields),
+                exc=exc,
+            )
+
+        fetch_started_at = datetime.now(timezone.utc)
+        fetch_started_mono = time.monotonic()
 
         reader = self._active_history_reader
         created_ephemeral = False
@@ -2544,10 +2876,17 @@ class CorrelationRuntimeCoordinator:
                 )
                 created_ephemeral = True
             else:
-                raise RuntimeRecoveryInputError(
+                err = RuntimeRecoveryInputError(
                     "History reader is required to authenticate already-committed source coordinates",
                     pointer=f"/source_records/{needed[0].index}",
                 )
+                _record_history_fail(
+                    err,
+                    planned_rec=needed[0],
+                    started_at=fetch_started_at,
+                    started_mono=fetch_started_mono,
+                )
+                raise err
 
         fetched: dict[str, _AuthenticatedDelivery] = {}
         try:
@@ -2575,10 +2914,17 @@ class CorrelationRuntimeCoordinator:
                     beg = beg_map.get(tp, 0)
                     for t in targets_sorted:
                         if t.offset < beg:
-                            raise RuntimeRecoveryInputError(
+                            err = RuntimeRecoveryInputError(
                                 "Retained Kafka history record is no longer available (below beginning offset)",
                                 pointer=f"/source_records/{t.index}",
                             )
+                            _record_history_fail(
+                                err,
+                                planned_rec=t,
+                                started_at=fetch_started_at,
+                                started_mono=fetch_started_mono,
+                            )
+                            raise err
 
                 if hasattr(reader, "end_offsets") and callable(reader.end_offsets):
                     end_map = await self._await_before_deadline(
@@ -2588,10 +2934,17 @@ class CorrelationRuntimeCoordinator:
                     if end is not None:
                         for t in targets_sorted:
                             if t.offset >= end:
-                                raise RuntimeRecoveryInputError(
+                                err = RuntimeRecoveryInputError(
                                     "Retained Kafka history record is unavailable (beyond end offset)",
                                     pointer=f"/source_records/{t.index}",
                                 )
+                                _record_history_fail(
+                                    err,
+                                    planned_rec=t,
+                                    started_at=fetch_started_at,
+                                    started_mono=fetch_started_mono,
+                                )
+                                raise err
 
                 if hasattr(reader, "seek") and callable(reader.seek):
                     reader.seek(tp, min_offset)
@@ -2601,10 +2954,17 @@ class CorrelationRuntimeCoordinator:
                 while remaining:
                     if time.monotonic() >= deadline:
                         first_missing = target_by_offset[min(remaining)]
-                        raise RuntimeRecoveryInputError(
+                        err = RuntimeRecoveryInputError(
                             "Timed out fetching retained Kafka history record",
                             pointer=f"/source_records/{first_missing.index}",
                         )
+                        _record_history_fail(
+                            err,
+                            planned_rec=first_missing,
+                            started_at=fetch_started_at,
+                            started_mono=fetch_started_mono,
+                        )
+                        raise err
                     poll_ms = min(
                         self._config.poll_timeout_ms,
                         max(10, int((deadline - time.monotonic()) * 1000)),
@@ -2620,19 +2980,34 @@ class CorrelationRuntimeCoordinator:
                         )
                     except TimeoutError as exc:
                         first_missing = target_by_offset[min(remaining)]
-                        raise RuntimeRecoveryInputError(
+                        err = RuntimeRecoveryInputError(
                             "Timed out fetching retained Kafka history record",
                             pointer=f"/source_records/{first_missing.index}",
-                        ) from exc
+                        )
+                        err.__cause__ = exc
+                        _record_history_fail(
+                            err,
+                            planned_rec=first_missing,
+                            started_at=fetch_started_at,
+                            started_mono=fetch_started_mono,
+                        )
+                        raise err from exc
                     records = batch.get(tp, [])
                     if not records:
                         empty_polls += 1
                         if empty_polls >= 3:
                             first_missing = target_by_offset[min(remaining)]
-                            raise RuntimeRecoveryInputError(
+                            err = RuntimeRecoveryInputError(
                                 "Retained Kafka history record unavailable",
                                 pointer=f"/source_records/{first_missing.index}",
                             )
+                            _record_history_fail(
+                                err,
+                                planned_rec=first_missing,
+                                started_at=fetch_started_at,
+                                started_mono=fetch_started_mono,
+                            )
+                            raise err
                         continue
 
                     empty_polls = 0
@@ -2642,7 +3017,10 @@ class CorrelationRuntimeCoordinator:
                             planned = target_by_offset[off]
                             fetched[planned.delivery_id] = (
                                 self._authenticate_planned_record(
-                                    raw_rec, planned, from_history_reader=True
+                                    raw_rec,
+                                    planned,
+                                    from_history_reader=True,
+                                    obs_run_fields=obs_run_fields,
                                 )
                             )
                             remaining.remove(off)
@@ -2650,10 +3028,17 @@ class CorrelationRuntimeCoordinator:
                             break
                     if records and int(records[-1].offset) >= max_offset and remaining:
                         first_missing = target_by_offset[min(remaining)]
-                        raise RuntimeRecoveryInputError(
+                        err = RuntimeRecoveryInputError(
                             "Retained Kafka history record missing before observed higher offset",
                             pointer=f"/source_records/{first_missing.index}",
                         )
+                        _record_history_fail(
+                            err,
+                            planned_rec=first_missing,
+                            started_at=fetch_started_at,
+                            started_mono=fetch_started_mono,
+                        )
+                        raise err
         finally:
             if created_ephemeral:
                 await _await_task_bounded(
@@ -2674,6 +3059,7 @@ class CorrelationRuntimeCoordinator:
         tracker: PartitionOffsetTracker,
         quarantined_out: list[QuarantinedInputOutcome],
         deadline: float,
+        obs_run_fields: Mapping[str, Any] | None = None,
     ) -> bool:
         """Poll assigned consumer until ``target.delivery_id`` is authenticated.
 
@@ -2683,6 +3069,34 @@ class CorrelationRuntimeCoordinator:
         """
         assert self._active_consumer is not None
         consumer = self._active_consumer
+
+        def _record_poll_fail(
+            exc: BaseException,
+            *,
+            stage: CorrelationStage = CorrelationStage.ANOMALY_INTAKE,
+            category: CorrelationFailureCategory | None = None,
+            planned_rec: PlannedSourceRecord | None = None,
+            started_at: datetime,
+            started_mono: float,
+        ) -> None:
+            if self._observability is None:
+                return
+            p_fields: dict[str, Any] = dict(obs_run_fields or ())
+            p_fields["execution_mode"] = ExecutionMode.LIVE
+            if planned_rec is not None:
+                p_fields["signal_id"] = planned_rec.signal_id
+                p_fields["signal_fingerprint"] = planned_rec.semantic_fingerprint
+            self._record_obs_failure(
+                stage=stage,
+                started_at=started_at,
+                started_mono=started_mono,
+                context=self._build_obs_context(**p_fields),
+                exc=exc,
+                category=category,
+            )
+
+        poll_started_at = datetime.now(timezone.utc)
+        poll_started_mono = time.monotonic()
 
         # Fast-fail check against partition bounds if the consumer exposes them
         if hasattr(consumer, "beginning_offsets") and callable(
@@ -2696,10 +3110,17 @@ class CorrelationRuntimeCoordinator:
             except TimeoutError:
                 return False
             if target.offset < beg_map.get(target.topic_partition, 0):
-                raise RuntimeRecoveryInputError(
+                err = RuntimeRecoveryInputError(
                     "Planned source coordinate is below partition beginning offset",
                     pointer=f"/source_records/{target.index}",
                 )
+                _record_poll_fail(
+                    err,
+                    planned_rec=target,
+                    started_at=poll_started_at,
+                    started_mono=poll_started_mono,
+                )
+                raise err
         if hasattr(consumer, "end_offsets") and callable(consumer.end_offsets):
             try:
                 end_map = await self._await_before_deadline(
@@ -2710,10 +3131,17 @@ class CorrelationRuntimeCoordinator:
                 return False
             end_off = end_map.get(target.topic_partition)
             if end_off is not None and target.offset >= end_off:
-                raise RuntimeRecoveryInputError(
+                err = RuntimeRecoveryInputError(
                     "Planned source coordinate is unavailable (beyond partition end offset)",
                     pointer=f"/source_records/{target.index}",
                 )
+                _record_poll_fail(
+                    err,
+                    planned_rec=target,
+                    started_at=poll_started_at,
+                    started_mono=poll_started_mono,
+                )
+                raise err
 
         empty_polls = 0
         while target.delivery_id not in fetched:
@@ -2745,6 +3173,8 @@ class CorrelationRuntimeCoordinator:
             for tp, records in batch.items():
                 for raw_rec in records:
                     any_record = True
+                    rec_started_at = datetime.now(timezone.utc)
+                    rec_started_mono = time.monotonic()
                     coord = (
                         str(raw_rec.topic),
                         int(raw_rec.partition),
@@ -2756,11 +3186,23 @@ class CorrelationRuntimeCoordinator:
                             tracker.unsettled_count()
                             >= self._config.max_buffered_records
                         ):
-                            raise RuntimeCapacityError(
+                            cap_err = RuntimeCapacityError(
                                 f"Buffered unsettled records exceed max_buffered_records ({self._config.max_buffered_records})"
                             )
+                            _record_poll_fail(
+                                cap_err,
+                                stage=CorrelationStage.GROUPING,
+                                category=CorrelationFailureCategory.GROUPING_FAILURE,
+                                planned_rec=planned,
+                                started_at=rec_started_at,
+                                started_mono=rec_started_mono,
+                            )
+                            raise cap_err
                         delivery = self._authenticate_planned_record(
-                            raw_rec, planned, from_history_reader=False
+                            raw_rec,
+                            planned,
+                            from_history_reader=False,
+                            obs_run_fields=obs_run_fields,
                         )
                         fetched[planned.delivery_id] = delivery
                         tracker.observe(
@@ -2788,6 +3230,9 @@ class CorrelationRuntimeCoordinator:
                                 exc,
                                 tracker=tracker,
                                 quarantined_out=quarantined_out,
+                                obs_run_fields=obs_run_fields,
+                                obs_started_at=rec_started_at,
+                                obs_started_mono=rec_started_mono,
                             )
                             try:
                                 await self._commit_settled_offsets(
@@ -2796,10 +3241,16 @@ class CorrelationRuntimeCoordinator:
                             except TimeoutError:
                                 return False
                             continue
-                        raise RuntimeRecoveryInputError(
+                        err = RuntimeRecoveryInputError(
                             f"Unexpected unplanned valid record at {coord[0]}[{coord[1]}]@{coord[2]}",
                             pointer="/source_records",
                         )
+                        _record_poll_fail(
+                            err,
+                            started_at=rec_started_at,
+                            started_mono=rec_started_mono,
+                        )
+                        raise err
 
                     # Detect if this partition moved strictly past our target offset without yielding it
                     if (
@@ -2807,10 +3258,17 @@ class CorrelationRuntimeCoordinator:
                         and int(raw_rec.offset) > target.offset
                         and target.delivery_id not in fetched
                     ):
-                        raise RuntimeRecoveryInputError(
+                        err = RuntimeRecoveryInputError(
                             "Planned source coordinate missing before observed higher offset",
                             pointer=f"/source_records/{target.index}",
                         )
+                        _record_poll_fail(
+                            err,
+                            planned_rec=target,
+                            started_at=rec_started_at,
+                            started_mono=rec_started_mono,
+                        )
+                        raise err
 
             if not any_record:
                 empty_polls += 1
@@ -2818,10 +3276,17 @@ class CorrelationRuntimeCoordinator:
                     hasattr(consumer, "end_offsets")
                     or getattr(consumer, "exhausted", False)
                 ):
-                    raise RuntimeRecoveryInputError(
+                    err = RuntimeRecoveryInputError(
                         "Planned source coordinate unavailable from consumer",
                         pointer=f"/source_records/{target.index}",
                     )
+                    _record_poll_fail(
+                        err,
+                        planned_rec=target,
+                        started_at=poll_started_at,
+                        started_mono=poll_started_mono,
+                    )
+                    raise err
             else:
                 empty_polls = 0
 
@@ -2987,6 +3452,21 @@ class CorrelationRuntimeCoordinator:
 
         return head
 
+    def _operational_observation_options(self) -> dict[str, Any]:
+        if self._observability is None:
+            return {}
+        return dict(
+            observability=self._observability,
+            code_revision=self._code_revision,
+            correlation_id=self._correlation_id,
+        )
+
+    def _persistence_observation_options(self) -> dict[str, Any]:
+        options = self._operational_observation_options()
+        if options:
+            options["observability_topology"] = self._expected_topology
+        return options
+
     async def _reconcile_and_persist_revision(
         self,
         *,
@@ -2999,6 +3479,123 @@ class CorrelationRuntimeCoordinator:
         reconstructed: IncidentAggregationResult,
         track: _IncidentPrefixTrack,
         deadline: float,
+    ) -> tuple[PersistenceDisposition, int]:
+        started_at, started_mono = datetime.now(timezone.utc), time.monotonic()
+        state: dict[str, Any] = dict(
+            write_called=False,
+            cas_reread=False,
+            write_completed=False,
+            reread_started_at=None,
+            reread_started_mono=None,
+        )
+        fields: dict[str, Any] = {}
+        if self._observability is not None:
+            try:
+                first = next(iter(signal_inputs.values()))
+                fields = _incident_observation_fields(
+                    reconstructed.aggregate,
+                    correlation_id=self._correlation_id
+                    if self._correlation_id is not None
+                    else str(first.lineage.run_id),
+                    code_revision=self._code_revision,
+                    run_id=first.lineage.run_id,
+                    scenario_id=first.lineage.scenario_id,
+                    scenario_version=first.lineage.scenario_version,
+                    seed=first.lineage.seed,
+                    reproducibility_key=first.lineage.reproducibility_key,
+                    config_version=group.policy_version,
+                    config_fingerprint=group.configuration_fingerprint,
+                    topology_id=self._expected_topology.topology_id,
+                    topology_version=self._expected_topology.topology_version,
+                    topology_snapshot_fingerprint=group.topology_snapshot_fingerprint,
+                    execution_mode=ExecutionMode.HISTORICAL_REPLAY,
+                )
+            except (Exception, asyncio.CancelledError):
+                fields = {}
+        try:
+            result = await self._reconcile_and_persist_revision_impl(
+                tenant_id=tenant_id,
+                candidate_incident_id=candidate_incident_id,
+                group=group,
+                signal_inputs=signal_inputs,
+                processing_time=processing_time,
+                desired_state=desired_state,
+                reconstructed=reconstructed,
+                track=track,
+                deadline=deadline,
+                _observation_state=state,
+            )
+        except BaseException as exc:
+            if (
+                not state["write_called"]
+                or state["cas_reread"]
+                or state["write_completed"]
+            ):
+                obs_started_at = (
+                    state["reread_started_at"]
+                    if state["cas_reread"] and state["reread_started_at"] is not None
+                    else started_at
+                )
+                obs_started_mono = (
+                    state["reread_started_mono"]
+                    if state["cas_reread"] and state["reread_started_mono"] is not None
+                    else started_mono
+                )
+                if state["cas_reread"] and fields:
+                    fields["execution_mode"] = ExecutionMode.CAS_REREAD_REPLAY
+                _record_operational_observation(
+                    self._observability,
+                    stage=CorrelationStage.PERSISTENCE,
+                    started_at=obs_started_at,
+                    started_mono=obs_started_mono,
+                    fields=fields,
+                    error=exc,
+                )
+            raise
+        if not state["write_called"] or state["cas_reread"]:
+            obs_started_at = (
+                state["reread_started_at"]
+                if state["cas_reread"] and state["reread_started_at"] is not None
+                else started_at
+            )
+            obs_started_mono = (
+                state["reread_started_mono"]
+                if state["cas_reread"] and state["reread_started_mono"] is not None
+                else started_mono
+            )
+            fields["execution_mode"] = (
+                ExecutionMode.CAS_REREAD_REPLAY
+                if state["cas_reread"]
+                else ExecutionMode.HISTORICAL_REPLAY
+            )
+            _record_operational_observation(
+                self._observability,
+                stage=CorrelationStage.PERSISTENCE,
+                started_at=obs_started_at,
+                started_mono=obs_started_mono,
+                fields=fields,
+                metrics=dict(
+                    incident_revision=reconstructed.aggregate.revision,
+                    dml_performed=False,
+                    signal_count=len(reconstructed.aggregate.signal_references),
+                    timeline_event_count=0,
+                ),
+            )
+        return result
+
+    async def _reconcile_and_persist_revision_impl(
+        self,
+        *,
+        tenant_id: UUID,
+        candidate_incident_id: UUID,
+        group: CorrelationGroup,
+        signal_inputs: Mapping[UUID, AnomalyCorrelationInput],
+        processing_time: datetime,
+        desired_state: CorrelationWindowState,
+        reconstructed: IncidentAggregationResult,
+        track: _IncidentPrefixTrack,
+        deadline: float,
+        _observation_state: dict[str, Any],
     ) -> tuple[PersistenceDisposition, int]:
         """Reconcile reconstructed revision against PostgreSQL and persist if new (H+1)."""
         member_ids = tuple(m.signal_id for m in group.members)
@@ -3030,8 +3627,13 @@ class CorrelationRuntimeCoordinator:
             if not reconstructed.material_update:
                 return PersistenceDisposition.NO_OP_REPLAY, 0
             try:
+                _observation_state["write_called"] = True
                 persisted = await self._await_before_deadline(
-                    _persistence_service_mod.persist_incident_atomic(
+                    (
+                        _persistence_service_mod.observe_persist_incident_atomic
+                        if self._observability is not None
+                        else _persistence_service_mod.persist_incident_atomic
+                    )(
                         group=group,
                         signal_inputs=signal_inputs,
                         desired_state=desired_state,
@@ -3040,12 +3642,16 @@ class CorrelationRuntimeCoordinator:
                         session_factory=self._session_factory,
                         expected_revision=None,
                         expected_revision_fingerprint=None,
+                        **self._persistence_observation_options(),
                     ),
                     deadline=deadline,
                 )
             except TimeoutError:
                 raise
             except IncidentPersistenceConflictError:
+                _observation_state["cas_reread"] = True
+                _observation_state["reread_started_at"] = datetime.now(timezone.utc)
+                _observation_state["reread_started_mono"] = time.monotonic()
                 # Bounded single reread after concurrent creation race
                 _, reread_state = await self._await_before_deadline(
                     self._load_durable_incident_view(
@@ -3075,6 +3681,7 @@ class CorrelationRuntimeCoordinator:
                 err.__cause__ = exc
                 raise err from exc
 
+            _observation_state["write_completed"] = True
             if (
                 serialize_incident_aggregate(persisted.aggregate)
                 != track.reconstructed_bytes[current_rev]
@@ -3125,8 +3732,13 @@ class CorrelationRuntimeCoordinator:
             )
 
         try:
+            _observation_state["write_called"] = True
             persisted = await self._await_before_deadline(
-                _persistence_service_mod.persist_incident_atomic(
+                (
+                    _persistence_service_mod.observe_persist_incident_atomic
+                    if self._observability is not None
+                    else _persistence_service_mod.persist_incident_atomic
+                )(
                     group=group,
                     signal_inputs=signal_inputs,
                     desired_state=desired_state,
@@ -3135,12 +3747,16 @@ class CorrelationRuntimeCoordinator:
                     session_factory=self._session_factory,
                     expected_revision=durable_state.aggregate.revision,
                     expected_revision_fingerprint=durable_state.aggregate.revision_fingerprint,
+                    **self._persistence_observation_options(),
                 ),
                 deadline=deadline,
             )
         except TimeoutError:
             raise
         except IncidentPersistenceConflictError:
+            _observation_state["cas_reread"] = True
+            _observation_state["reread_started_at"] = datetime.now(timezone.utc)
+            _observation_state["reread_started_mono"] = time.monotonic()
             # Bounded single reread on CAS race
             _, reread_state = await self._await_before_deadline(
                 self._load_durable_incident_view(
@@ -3172,6 +3788,7 @@ class CorrelationRuntimeCoordinator:
             err.__cause__ = exc
             raise err from exc
 
+        _observation_state["write_completed"] = True
         if (
             serialize_incident_aggregate(persisted.aggregate)
             != track.reconstructed_bytes[current_rev]
@@ -3230,6 +3847,7 @@ class CorrelationRuntimeCoordinator:
                             incident_id=incident_id,
                             revision=rev,
                             staging_context=staging_context,
+                            **self._operational_observation_options(),
                         ),
                         deadline=deadline,
                     )
@@ -3327,21 +3945,88 @@ class CorrelationRuntimeCoordinator:
         )
 
         # 1. Authenticate plan and cross-check pinned topology + frozen attempt budget
-        auth_plan = parse_and_authenticate_runtime_plan(
-            plan,
-            expected_plan_sha256=expected_plan_sha256,
-            max_input_records=self._config.max_input_records,
-        )
+        plan_started_at = datetime.now(timezone.utc)
+        plan_started_mono = time.monotonic()
+        try:
+            auth_plan = parse_and_authenticate_runtime_plan(
+                plan,
+                expected_plan_sha256=expected_plan_sha256,
+                max_input_records=self._config.max_input_records,
+            )
+        except BaseException as exc:
+            if self._observability is not None:
+                plan_fail_ctx = self._build_obs_context(
+                    correlation_id=self._correlation_id,
+                    topology_id=self._pinned_snapshot.version.topology_id,
+                    topology_version=self._pinned_snapshot.version.topology_version,
+                    topology_snapshot_fingerprint=(
+                        self._pinned_snapshot.snapshot_fingerprint
+                    ),
+                    code_revision=self._code_revision,
+                    execution_mode=ExecutionMode.LIVE,
+                )
+                self._record_obs_failure(
+                    stage=CorrelationStage.ANOMALY_INTAKE,
+                    started_at=plan_started_at,
+                    started_mono=plan_started_mono,
+                    context=plan_fail_ctx,
+                    exc=exc,
+                )
+            raise
+
+        effective_correlation_id = self._correlation_id or str(auth_plan.run_id)
+        exec_ctx = auth_plan.execution_context
+        obs_run_fields: dict[str, Any] = {
+            "correlation_id": effective_correlation_id,
+            "run_id": auth_plan.run_id,
+            "scenario_id": exec_ctx.scenario_id,
+            "scenario_version": exec_ctx.scenario_version,
+            "seed": exec_ctx.seed,
+            "reproducibility_key": exec_ctx.reproducibility_key,
+            "topology_id": self._pinned_snapshot.version.topology_id,
+            "topology_version": self._pinned_snapshot.version.topology_version,
+            "topology_snapshot_fingerprint": self._pinned_snapshot.snapshot_fingerprint,
+            "config_version": auth_plan.config.policy_version,
+            "config_fingerprint": auth_plan.config_sha256,
+            "code_revision": self._code_revision,
+        }
+
         if not auth_plan.topology_reference.matches_reference(self._expected_topology):
-            raise RuntimeRecoveryInputError(
+            topo_ref_err = RuntimeRecoveryInputError(
                 "Plan topology_reference does not match pinned TopologySnapshotReference",
                 pointer="/topology_reference",
             )
+            if self._observability is not None:
+                self._record_obs_failure(
+                    stage=CorrelationStage.TOPOLOGY_SNAPSHOT,
+                    started_at=plan_started_at,
+                    started_mono=plan_started_mono,
+                    context=self._build_obs_context(
+                        **obs_run_fields,
+                        execution_mode=ExecutionMode.LIVE,
+                    ),
+                    exc=topo_ref_err,
+                    category=CorrelationFailureCategory.TOPOLOGY_FAILURE,
+                )
+            raise topo_ref_err
         if not auth_plan.topology_reference.matches_snapshot(self._pinned_snapshot):
-            raise RuntimeRecoveryInputError(
+            topo_snap_err = RuntimeRecoveryInputError(
                 "Plan topology_reference does not match fetched TopologySnapshot",
                 pointer="/topology_reference",
             )
+            if self._observability is not None:
+                self._record_obs_failure(
+                    stage=CorrelationStage.TOPOLOGY_SNAPSHOT,
+                    started_at=plan_started_at,
+                    started_mono=plan_started_mono,
+                    context=self._build_obs_context(
+                        **obs_run_fields,
+                        execution_mode=ExecutionMode.LIVE,
+                    ),
+                    exc=topo_snap_err,
+                    category=CorrelationFailureCategory.TOPOLOGY_FAILURE,
+                )
+            raise topo_snap_err
         if (
             auth_plan.max_dispatch_attempts
             != self._dispatch_service.config.max_dispatch_attempts
@@ -3410,6 +4095,8 @@ class CorrelationRuntimeCoordinator:
                         {src.topic_partition for src in live_needed},
                         key=lambda p: (p.topic, p.partition),
                     )
+                    bounds_started_at = datetime.now(timezone.utc)
+                    bounds_started_mono = time.monotonic()
                     if hasattr(self._active_consumer, "beginning_offsets") and callable(
                         self._active_consumer.beginning_offsets
                     ):
@@ -3423,10 +4110,24 @@ class CorrelationRuntimeCoordinator:
                         else:
                             for src in live_needed:
                                 if src.offset < beg_map.get(src.topic_partition, 0):
-                                    raise RuntimeRecoveryInputError(
+                                    bounds_err = RuntimeRecoveryInputError(
                                         "Planned source coordinate is below partition beginning offset",
                                         pointer=f"/source_records/{src.index}",
                                     )
+                                    if self._observability is not None:
+                                        self._record_obs_failure(
+                                            stage=CorrelationStage.ANOMALY_INTAKE,
+                                            started_at=bounds_started_at,
+                                            started_mono=bounds_started_mono,
+                                            context=self._build_obs_context(
+                                                **obs_run_fields,
+                                                signal_id=src.signal_id,
+                                                signal_fingerprint=src.semantic_fingerprint,
+                                                execution_mode=ExecutionMode.LIVE,
+                                            ),
+                                            exc=bounds_err,
+                                        )
+                                    raise bounds_err
                     if (
                         not stopped_by_deadline
                         and hasattr(self._active_consumer, "end_offsets")
@@ -3443,15 +4144,31 @@ class CorrelationRuntimeCoordinator:
                             for src in live_needed:
                                 end_off = end_map.get(src.topic_partition)
                                 if end_off is not None and src.offset >= end_off:
-                                    raise RuntimeRecoveryInputError(
+                                    bounds_err = RuntimeRecoveryInputError(
                                         "Planned source coordinate is unavailable (beyond partition end offset)",
                                         pointer=f"/source_records/{src.index}",
                                     )
+                                    if self._observability is not None:
+                                        self._record_obs_failure(
+                                            stage=CorrelationStage.ANOMALY_INTAKE,
+                                            started_at=bounds_started_at,
+                                            started_mono=bounds_started_mono,
+                                            context=self._build_obs_context(
+                                                **obs_run_fields,
+                                                signal_id=src.signal_id,
+                                                signal_fingerprint=src.semantic_fingerprint,
+                                                execution_mode=ExecutionMode.LIVE,
+                                            ),
+                                            exc=bounds_err,
+                                        )
+                                    raise bounds_err
 
                 if not stopped_by_deadline and history_needed:
                     try:
                         fetched = await self._fetch_history_coordinates(
-                            history_needed, deadline=deadline
+                            history_needed,
+                            deadline=deadline,
+                            obs_run_fields=obs_run_fields,
                         )
                     except TimeoutError:
                         stopped_by_deadline = True
@@ -3491,6 +4208,7 @@ class CorrelationRuntimeCoordinator:
                             tracker=tracker,
                             quarantined_out=quarantined_inputs,
                             deadline=deadline,
+                            obs_run_fields=obs_run_fields,
                         )
                         if not arrived:
                             if self._shutdown_requested:
@@ -3499,9 +4217,45 @@ class CorrelationRuntimeCoordinator:
                                 stopped_by_deadline = True
                             break
 
+                    routing_started_at = datetime.now(timezone.utc)
+                    intake_started_mono = time.monotonic()
                     delivery = fetched[planned_src.delivery_id]
+                    # Sum active authentication and ingestion time. Buffered
+                    # residence (including other deliveries/ticks) is not intake.
+                    intake_started_at = delivery.authentication_started_at
                     corr_input = delivery.correlation_input
                     sig = corr_input.signal
+                    lin = corr_input.lineage
+                    intake_exec_mode = (
+                        ExecutionMode.HISTORY_REREAD
+                        if delivery.from_history_reader
+                        else ExecutionMode.LIVE
+                    )
+                    intake_ctx = (
+                        self._build_obs_context(
+                            correlation_id=effective_correlation_id,
+                            tenant_id=sig.tenant_id,
+                            environment=sig.environment,
+                            run_id=lin.run_id,
+                            scenario_id=lin.scenario_id,
+                            scenario_version=lin.scenario_version,
+                            seed=lin.seed,
+                            reproducibility_key=lin.reproducibility_key,
+                            signal_id=sig.signal_id,
+                            signal_fingerprint=corr_input.semantic_fingerprint,
+                            topology_id=self._pinned_snapshot.version.topology_id,
+                            topology_version=self._pinned_snapshot.version.topology_version,
+                            topology_snapshot_fingerprint=(
+                                self._pinned_snapshot.snapshot_fingerprint
+                            ),
+                            config_version=auth_plan.config.policy_version,
+                            config_fingerprint=auth_plan.config_sha256,
+                            code_revision=self._code_revision,
+                            execution_mode=intake_exec_mode,
+                        )
+                        if self._observability is not None
+                        else None
+                    )
 
                     # Enforce semantic fingerprint consistency per signal_id
                     prev_fp = seen_signal_fingerprints.get(sig.signal_id)
@@ -3509,9 +4263,20 @@ class CorrelationRuntimeCoordinator:
                         prev_fp is not None
                         and prev_fp != corr_input.semantic_fingerprint
                     ):
-                        raise AnomalyIdentityConflictError(
+                        conflict_exc = AnomalyIdentityConflictError(
                             "Signal identity conflicts with accepted semantic fingerprint"
                         )
+                        self._record_obs_failure(
+                            stage=CorrelationStage.ANOMALY_INTAKE,
+                            started_at=intake_started_at,
+                            started_mono=intake_started_mono,
+                            context=intake_ctx,
+                            exc=conflict_exc,
+                            category=CorrelationFailureCategory.IDENTITY_CONFLICT,
+                            prior_elapsed_seconds=delivery.authentication_elapsed_seconds,
+                        )
+                        raise conflict_exc
+                    is_duplicate_delivery = prev_fp is not None
                     seen_signal_fingerprints[sig.signal_id] = (
                         corr_input.semantic_fingerprint
                     )
@@ -3521,11 +4286,24 @@ class CorrelationRuntimeCoordinator:
 
                     # Reserve in process-local InMemoryAnomalyDedupeStore without suppressing durable recovery
                     if sig.signal_id not in reserved_in_memory:
-                        dedupe_outcome = await self._dedupe_store.reserve(
-                            sig.signal_id, corr_input.semantic_fingerprint
-                        )
+                        try:
+                            dedupe_outcome = await self._dedupe_store.reserve(
+                                sig.signal_id, corr_input.semantic_fingerprint
+                            )
+                        except BaseException as dedupe_exc:
+                            self._record_obs_failure(
+                                stage=CorrelationStage.ANOMALY_INTAKE,
+                                started_at=intake_started_at,
+                                started_mono=intake_started_mono,
+                                context=intake_ctx,
+                                exc=dedupe_exc,
+                                prior_elapsed_seconds=delivery.authentication_elapsed_seconds,
+                            )
+                            raise
                         if dedupe_outcome is DedupeReservationOutcome.RESERVED_NEW:
                             reserved_in_memory.add(sig.signal_id)
+                        else:
+                            is_duplicate_delivery = True
 
                     # Route to deterministic fixed UTC tumbling cohort
                     bucket_index = int(
@@ -3550,9 +4328,18 @@ class CorrelationRuntimeCoordinator:
                     cohort = cohorts.get(window_key)
                     if cohort is None:
                         if len(cohorts) >= self._config.max_active_windows:
-                            raise RuntimeCapacityError(
+                            cap_exc = RuntimeCapacityError(
                                 f"Active window count exceeds max_active_windows ({self._config.max_active_windows})"
                             )
+                            self._record_obs_failure(
+                                stage=CorrelationStage.GROUPING,
+                                started_at=routing_started_at,
+                                started_mono=intake_started_mono,
+                                context=intake_ctx,
+                                exc=cap_exc,
+                                category=CorrelationFailureCategory.GROUPING_FAILURE,
+                            )
+                            raise cap_exc
                         cohort = _CohortState(
                             window_key=window_key,
                             tenant_id=sig.tenant_id,
@@ -3567,6 +4354,20 @@ class CorrelationRuntimeCoordinator:
                     if sig.signal_id not in cohort.observed_inputs:
                         cohort.observed_inputs[sig.signal_id] = corr_input
                         cohort.observed_ingest_times[sig.signal_id] = step.logical_time
+                    if self._observability is not None:
+                        self._record_obs_operation(
+                            stage=CorrelationStage.ANOMALY_INTAKE,
+                            status=OperationStatus.SUCCESS,
+                            started_at=intake_started_at,
+                            started_mono=intake_started_mono,
+                            context=intake_ctx,
+                            metrics=StageMetrics(
+                                validated_count=0 if is_duplicate_delivery else 1,
+                                deduplicated_count=1 if is_duplicate_delivery else 0,
+                                quarantined_count=0,
+                            ),
+                            prior_elapsed_seconds=delivery.authentication_elapsed_seconds,
+                        )
                     continue
 
                 # step.op == "evaluate"
@@ -3612,19 +4413,105 @@ class CorrelationRuntimeCoordinator:
                             continue
 
                         inp = cohort.observed_inputs[sig_id]
-                        probe = _grouping_mod.group_candidate_signals(
-                            [inp],
-                            [],
-                            topology_snapshot=self._pinned_snapshot,
-                            config=auth_plan.config,
-                            event_time_watermark=tick,
+                        probe_started_at = (
+                            datetime.now(timezone.utc)
+                            if self._observability is not None
+                            else None
                         )
+                        probe_started_mono = (
+                            time.monotonic() if self._observability is not None else 0.0
+                        )
+                        try:
+                            probe = _grouping_mod.group_candidate_signals(
+                                [inp],
+                                [],
+                                topology_snapshot=self._pinned_snapshot,
+                                config=auth_plan.config,
+                                event_time_watermark=tick,
+                            )
+                        except BaseException as probe_exc:
+                            if self._observability is not None:
+                                assert probe_started_at is not None
+                                probe_ctx = self._build_obs_context(
+                                    correlation_id=effective_correlation_id,
+                                    tenant_id=inp.signal.tenant_id,
+                                    environment=inp.signal.environment,
+                                    run_id=inp.lineage.run_id,
+                                    scenario_id=inp.lineage.scenario_id,
+                                    scenario_version=inp.lineage.scenario_version,
+                                    seed=inp.lineage.seed,
+                                    reproducibility_key=inp.lineage.reproducibility_key,
+                                    signal_id=inp.signal.signal_id,
+                                    signal_fingerprint=inp.semantic_fingerprint,
+                                    topology_id=(
+                                        self._pinned_snapshot.version.topology_id
+                                    ),
+                                    topology_version=(
+                                        self._pinned_snapshot.version.topology_version
+                                    ),
+                                    topology_snapshot_fingerprint=(
+                                        self._pinned_snapshot.snapshot_fingerprint
+                                    ),
+                                    config_version=auth_plan.config.policy_version,
+                                    config_fingerprint=auth_plan.config_sha256,
+                                    code_revision=self._code_revision,
+                                    execution_mode=ExecutionMode.LIVE,
+                                )
+                                self._record_obs_failure(
+                                    stage=CorrelationStage.GROUPING,
+                                    started_at=probe_started_at,
+                                    started_mono=probe_started_mono,
+                                    context=probe_ctx,
+                                    exc=probe_exc,
+                                    category=CorrelationFailureCategory.GROUPING_FAILURE,
+                                )
+                            raise
                         rec = probe.signal_records[0]
                         if rec.included:
                             if len(cohort.admitted) >= self._config.max_window_members:
-                                raise RuntimeCapacityError(
+                                cap_exc = RuntimeCapacityError(
                                     f"Window member count exceeds max_window_members ({self._config.max_window_members})"
                                 )
+                                if self._observability is not None:
+                                    assert probe_started_at is not None
+                                    cap_ctx = self._build_obs_context(
+                                        correlation_id=effective_correlation_id,
+                                        tenant_id=inp.signal.tenant_id,
+                                        environment=inp.signal.environment,
+                                        run_id=inp.lineage.run_id,
+                                        scenario_id=inp.lineage.scenario_id,
+                                        scenario_version=inp.lineage.scenario_version,
+                                        seed=inp.lineage.seed,
+                                        reproducibility_key=(
+                                            inp.lineage.reproducibility_key
+                                        ),
+                                        signal_id=inp.signal.signal_id,
+                                        signal_fingerprint=inp.semantic_fingerprint,
+                                        topology_id=(
+                                            self._pinned_snapshot.version.topology_id
+                                        ),
+                                        topology_version=(
+                                            self._pinned_snapshot.version.topology_version
+                                        ),
+                                        topology_snapshot_fingerprint=(
+                                            self._pinned_snapshot.snapshot_fingerprint
+                                        ),
+                                        config_version=auth_plan.config.policy_version,
+                                        config_fingerprint=auth_plan.config_sha256,
+                                        code_revision=self._code_revision,
+                                        execution_mode=ExecutionMode.LIVE,
+                                    )
+                                    self._record_obs_failure(
+                                        stage=CorrelationStage.GROUPING,
+                                        started_at=probe_started_at,
+                                        started_mono=probe_started_mono,
+                                        context=cap_ctx,
+                                        exc=cap_exc,
+                                        category=(
+                                            CorrelationFailureCategory.GROUPING_FAILURE
+                                        ),
+                                    )
+                                raise cap_exc
                             cohort.admitted[sig_id] = inp
                             newly_admitted_this_tick = True
                             ingest_t = cohort.observed_ingest_times[sig_id]
@@ -3673,22 +4560,140 @@ class CorrelationRuntimeCoordinator:
                         cohort.admitted[sid]
                         for sid in sorted(cohort.admitted.keys(), key=lambda u: u.bytes)
                     ]
-                    pair_evidence = [
-                        _scoring_mod.score_candidate_pair(
-                            left,
-                            right,
+                    first_lin = admitted_items[0].lineage
+                    all_history_reread = all(
+                        bool(cohort.deliveries_by_signal.get(inp.signal.signal_id))
+                        and all(
+                            d.from_history_reader
+                            for d in cohort.deliveries_by_signal[inp.signal.signal_id]
+                        )
+                        for inp in admitted_items
+                    )
+                    cohort_exec_mode = (
+                        ExecutionMode.HISTORY_REREAD
+                        if all_history_reread
+                        else ExecutionMode.LIVE
+                    )
+                    cohort_ctx = (
+                        self._build_obs_context(
+                            correlation_id=effective_correlation_id,
+                            tenant_id=cohort.tenant_id,
+                            environment=cohort.environment,
+                            run_id=first_lin.run_id,
+                            scenario_id=first_lin.scenario_id,
+                            scenario_version=first_lin.scenario_version,
+                            seed=first_lin.seed,
+                            reproducibility_key=first_lin.reproducibility_key,
+                            topology_id=self._pinned_snapshot.version.topology_id,
+                            topology_version=(
+                                self._pinned_snapshot.version.topology_version
+                            ),
+                            topology_snapshot_fingerprint=(
+                                self._pinned_snapshot.snapshot_fingerprint
+                            ),
+                            config_version=auth_plan.config.policy_version,
+                            config_fingerprint=auth_plan.config_sha256,
+                            code_revision=self._code_revision,
+                            execution_mode=cohort_exec_mode,
+                        )
+                        if self._observability is not None
+                        else None
+                    )
+
+                    scoring_started_at = datetime.now(timezone.utc)
+                    scoring_started_mono = time.monotonic()
+                    try:
+                        pair_evidence = [
+                            _scoring_mod.score_candidate_pair(
+                                left,
+                                right,
+                                topology_snapshot=self._pinned_snapshot,
+                                config=auth_plan.config,
+                            )
+                            for left, right in combinations(admitted_items, 2)
+                        ]
+                    except BaseException as scoring_exc:
+                        self._record_obs_failure(
+                            stage=CorrelationStage.CANDIDATE_SCORING,
+                            started_at=scoring_started_at,
+                            started_mono=scoring_started_mono,
+                            context=cohort_ctx,
+                            exc=scoring_exc,
+                            category=CorrelationFailureCategory.SCORING_FAILURE,
+                        )
+                        raise
+                    if self._observability is not None:
+                        self._record_obs_operation(
+                            stage=CorrelationStage.CANDIDATE_SCORING,
+                            status=OperationStatus.SUCCESS,
+                            started_at=scoring_started_at,
+                            started_mono=scoring_started_mono,
+                            context=cohort_ctx,
+                            metrics=StageMetrics(
+                                pair_count=len(pair_evidence),
+                                accepted_count=sum(
+                                    1 for ev in pair_evidence if ev.accepted
+                                ),
+                            ),
+                        )
+
+                    grouping_started_at = datetime.now(timezone.utc)
+                    grouping_started_mono = time.monotonic()
+                    try:
+                        grouping_result = _grouping_mod.group_candidate_signals(
+                            admitted_items,
+                            pair_evidence,
                             topology_snapshot=self._pinned_snapshot,
                             config=auth_plan.config,
+                            event_time_watermark=cohort.grouping_watermark,
                         )
-                        for left, right in combinations(admitted_items, 2)
-                    ]
-                    grouping_result = _grouping_mod.group_candidate_signals(
-                        admitted_items,
-                        pair_evidence,
-                        topology_snapshot=self._pinned_snapshot,
-                        config=auth_plan.config,
-                        event_time_watermark=cohort.grouping_watermark,
-                    )
+                    except BaseException as grouping_exc:
+                        self._record_obs_failure(
+                            stage=CorrelationStage.GROUPING,
+                            started_at=grouping_started_at,
+                            started_mono=grouping_started_mono,
+                            context=cohort_ctx,
+                            exc=grouping_exc,
+                            category=CorrelationFailureCategory.GROUPING_FAILURE,
+                        )
+                        raise
+                    if self._observability is not None:
+                        grouping_ok_ctx = self._build_obs_context(
+                            correlation_id=effective_correlation_id,
+                            tenant_id=cohort.tenant_id,
+                            environment=cohort.environment,
+                            run_id=first_lin.run_id,
+                            scenario_id=first_lin.scenario_id,
+                            scenario_version=first_lin.scenario_version,
+                            seed=first_lin.seed,
+                            reproducibility_key=first_lin.reproducibility_key,
+                            semantic_fingerprint=grouping_result.result_fingerprint,
+                            topology_id=self._pinned_snapshot.version.topology_id,
+                            topology_version=(
+                                self._pinned_snapshot.version.topology_version
+                            ),
+                            topology_snapshot_fingerprint=(
+                                self._pinned_snapshot.snapshot_fingerprint
+                            ),
+                            config_version=auth_plan.config.policy_version,
+                            config_fingerprint=auth_plan.config_sha256,
+                            code_revision=self._code_revision,
+                            execution_mode=cohort_exec_mode,
+                        )
+                        self._record_obs_operation(
+                            stage=CorrelationStage.GROUPING,
+                            status=OperationStatus.SUCCESS,
+                            started_at=grouping_started_at,
+                            started_mono=grouping_started_mono,
+                            context=grouping_ok_ctx,
+                            metrics=StageMetrics(
+                                group_count=len(grouping_result.groups),
+                                member_count=sum(
+                                    len(g.members) for g in grouping_result.groups
+                                ),
+                                rejected_edge_count=len(grouping_result.rejected_edges),
+                            ),
+                        )
 
                     bucket_end = datetime.fromtimestamp(
                         (cohort.bucket_index + 1) * auth_plan.config.window_seconds,
@@ -4041,8 +5046,18 @@ async def run_controlled_correlation_runtime(
     dedupe_store: AnomalyDedupeStore | None = None,
     persistence_repo_factory: PersistenceRepoFactory | None = None,
     verify_role_fn: VerifyRoleFn | None = None,
+    observability: CorrelationObservabilityCollector | None = None,
+    code_revision: str | None = None,
+    correlation_id: str | None = None,
 ) -> CorrelationRuntimeRunResult:
     """Bounded explicit entry point: start, execute authenticated plan, and shut down cleanly."""
+    obs_kwargs: dict[str, Any] = {}
+    if observability is not None:
+        obs_kwargs["observability"] = observability
+    if code_revision is not None:
+        obs_kwargs["code_revision"] = code_revision
+    if correlation_id is not None:
+        obs_kwargs["correlation_id"] = correlation_id
     coordinator = CorrelationRuntimeCoordinator(
         session_factory=session_factory,
         dispatch_service=dispatch_service,
@@ -4058,6 +5073,7 @@ async def run_controlled_correlation_runtime(
         dedupe_store=dedupe_store,
         persistence_repo_factory=persistence_repo_factory,
         verify_role_fn=verify_role_fn,
+        **obs_kwargs,
     )
     t_start = time.monotonic()
     run_deadline = t_start + float(coordinator.config.max_run_duration_seconds)

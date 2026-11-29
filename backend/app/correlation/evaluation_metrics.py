@@ -3,15 +3,21 @@
 from __future__ import annotations
 
 from collections import Counter
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_EVEN, localcontext
 from fractions import Fraction
 import hashlib
 from itertools import combinations
+import time
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints, model_validator
 
 from app.correlation import evaluation as e
+from app.correlation.observability import (
+    CorrelationObservabilityCollector,
+    ExecutionMode,
+)
 
 COUNT_METRICS = (
     "exact_matches",
@@ -768,7 +774,7 @@ def _grouping_succeeded(run: e.RawRun) -> bool:
     )
 
 
-def calculate_comparison(
+def _calculate_comparison_impl(
     config_raw: bytes,
     runtime_raw: bytes,
     truth_raw: bytes,
@@ -777,7 +783,7 @@ def calculate_comparison(
     *,
     expected_config_sha256: str,
     expected_raw_sha256: str,
-) -> ProcessedComparison:
+) -> tuple[ProcessedComparison, int, int, int, str]:
     if hashlib.sha256(raw_outcomes).hexdigest() != expected_raw_sha256:
         raise e.EvaluationContractError("Independent raw identity mismatch")
     config, runtime, truth = e.load_evaluation_inputs(
@@ -1138,7 +1144,7 @@ def calculate_comparison(
         coverage[coverage_start:] = sorted(
             coverage[coverage_start:], key=lambda m: m.name
         )
-    return ProcessedComparison(
+    comparison = ProcessedComparison(
         schema_version="correlation-evaluation/1.0",
         metric_version="correlation-metrics/1.0",
         raw_sha256=expected_raw_sha256,
@@ -1153,3 +1159,87 @@ def calculate_comparison(
         targets=tuple(targets),
         coverage=tuple(coverage),
     )
+    unit_count = sum(len(case.units) for case in runtime.cases)
+    decision_count = sum(len(run.decisions) for run in raw.runs)
+    return comparison, unit_count, decision_count, config.seed, config.source_revision
+
+
+def calculate_comparison(
+    config_raw: bytes,
+    runtime_raw: bytes,
+    truth_raw: bytes,
+    topology_raw: bytes,
+    raw_outcomes: bytes,
+    *,
+    expected_config_sha256: str,
+    expected_raw_sha256: str,
+    observability: CorrelationObservabilityCollector | None = None,
+    code_revision: str | None = None,
+    correlation_id: str | None = None,
+    package_id: str | None = None,
+    package_version: str | None = None,
+) -> ProcessedComparison:
+    collector = e._validate_observability_collector(observability)
+    started_at = datetime.now(timezone.utc)
+    started_mono = time.monotonic()
+    cfg_prefix = e._config_sha_prefix(expected_config_sha256)
+    obs_fields = e._evaluation_observation_fields(
+        execution_mode=ExecutionMode.EVALUATION_REDUCTION,
+        correlation_id=correlation_id,
+        default_correlation_id=f"evaluation-reduction:{cfg_prefix}",
+        code_revision=code_revision,
+        default_code_revision=e.SOURCE_REVISION,
+        package_id=package_id,
+        package_version=package_version,
+        config_version=e.SCHEMA_VERSION,
+        config_fingerprint=expected_config_sha256,
+    )
+    try:
+        (
+            comparison,
+            unit_count,
+            decision_count,
+            seed,
+            source_revision,
+        ) = _calculate_comparison_impl(
+            config_raw,
+            runtime_raw,
+            truth_raw,
+            topology_raw,
+            raw_outcomes,
+            expected_config_sha256=expected_config_sha256,
+            expected_raw_sha256=expected_raw_sha256,
+        )
+    except Exception as exc:
+        e._record_evaluation_observation(
+            collector,
+            started_at=started_at,
+            started_mono=started_mono,
+            fields=obs_fields,
+            error=exc,
+        )
+        raise
+    obs_fields = e._evaluation_observation_fields(
+        execution_mode=ExecutionMode.EVALUATION_REDUCTION,
+        correlation_id=correlation_id,
+        default_correlation_id=f"evaluation-reduction:{cfg_prefix}",
+        code_revision=code_revision,
+        default_code_revision=source_revision,
+        package_id=package_id,
+        package_version=package_version,
+        config_version=e.SCHEMA_VERSION,
+        config_fingerprint=expected_config_sha256,
+        seed=seed,
+    )
+    e._record_evaluation_observation(
+        collector,
+        started_at=started_at,
+        started_mono=started_mono,
+        fields=obs_fields,
+        metrics={
+            "unit_count": unit_count,
+            "decision_count": decision_count,
+            "terminal_status": "SUCCESS",
+        },
+    )
+    return comparison
