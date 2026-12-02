@@ -1,8 +1,12 @@
 AegisOps Implementation Progress
-Last updated: 2026-09-30
-Current phase: 2 - Telemetry Pipeline
-Current step: 2.11 - Regression / Research / Phase 2 Closure Audit ✅
-Status: Phase 2 is complete, approved, and frozen. Steps 2.1 through 2.11 are complete. Phase 2 implements the detached simulator-to-telemetry bridge, live Kafka transport, VictoriaMetrics persistence for METRIC events, OpenSearch persistence for LOG and SYSTEM events, unified query adapters, exact-byte quarantine, replay, readiness, and observability contracts. All 8 canonical simulator scenarios are proven end-to-end through the real telemetry pipeline with zero terminal lag, zero healthy quarantine, and exact event-ID reconciliation. Final backend regression passed with 415 / 415 tests (379 non-integration, 36 live integration), and GitHub Actions run 36703187521 passed all four CI jobs.
+Last updated: 2026-12-02
+Current phase: 4 - Incident Correlation and Topology-Aware Grouping
+Current step: 4.14-D1 - Progress documentation updated; independent D1 review pending
+Status: Phase 4 implementation and qualification are reconciled through independently approved Task 4.14-R1. This D1 documentation update is submitted for independent review. Final Phase 4 approval and freeze remain pending; G1 is unstarted and Phase 5 is unauthorized. E1's quality target remains MISSED, live latency NOT_MEASURED and controlled compute budget NOT_DEMONSTRATED.
+
+Current evidence reference: [Task 4.14-R1 final reconciliation](<D:/AegisOps/Documents/Phase 4 Execution/Task 4.14/TASK_4.14-R1_Execution_Report.md>). The latest Task 4.14 entry is at the end of this file and supersedes older next-action snapshots for current status. Earlier sections, including Task 4.9's original Task 4.10-not-started wording, retain their historical dates and bytes. This document does not authorize G1 or Phase 5.
+
+Historical Phase 2 summary (2026-09-30): Phase 2 is complete, approved, and frozen. Steps 2.1 through 2.11 are complete. Phase 2 implements the detached simulator-to-telemetry bridge, live Kafka transport, VictoriaMetrics persistence for METRIC events, OpenSearch persistence for LOG and SYSTEM events, unified query adapters, exact-byte quarantine, replay, readiness, and observability contracts. All 8 canonical simulator scenarios are proven end-to-end through the real telemetry pipeline with zero terminal lag, zero healthy quarantine, and exact event-ID reconciliation. Final backend regression passed with 415 / 415 tests (379 non-integration, 36 live integration), and GitHub Actions run 36703187521 passed all four CI jobs.
 Verified completed work
 Step 1 - Monorepo scaffold and conventions
 The repository has the planned top-level backend, frontend, infrastructure,
@@ -2717,3 +2721,101 @@ The project now has a deterministic simulator, real telemetry transport and pers
 The next roadmap phase is Phase 4 — Incident Correlation and Topology-Aware Grouping.
 
 Phase 4 is not authorized by this progress record. A dedicated Phase 4 plan and explicit user authorization are required before implementation begins. Frozen Phase 0–3 contracts must not be changed without documented change control.
+
+## Phase 4 — Task 4.9: Incident Persistence
+
+Status: **CLOSED — APPROVED**
+
+Independent closure review: **2026-11-21**
+
+This entry supersedes the historical Phase 3 next-action snapshot for current project status. It records Task 4.9 only; it does not declare all of Phase 4 complete. The [Task 4.9 closure reference](architecture/task-4.9-incident-persistence.md) contains the implementation map, acceptance evidence, release history and reusable progress-report wording.
+
+### Delivered and accepted
+
+- Atomic PostgreSQL persistence across incidents, signal membership, correlation evidence, timeline events and publication intents.
+- The public `persist_incident_atomic` service and repository adapter, including exact replay, expected revision/fingerprint checks, stale-writer and concurrent-conflict handling, and sanitized typed errors with preserved causes.
+- Tenant context, database-enforced isolation and negative cross-tenant tests using non-owner/non-bypass runtime roles.
+- Reversible migration `20261103_0002` over foundation revision `20260918_0001`, with real PostgreSQL catalog, constraint, index and foundation-preservation evidence.
+- All four acceptance gates passed: replay/concurrency, tenant isolation, five-table rollback and real PostgreSQL migration/schema verification.
+
+### Verified coverage and release results
+
+- 92 requirements, 38 corrected coverage gaps, 51 constraints and nine scenarios reconciled.
+- 167 focused persistence nodes passed: 65 unit and 102 PostgreSQL nodes.
+- Constraint evidence retains 48 behavioral-assertion qualifications and three reviewed overlap/equivalence qualifications.
+- R1 reconciled 2,642 retained executions across 1,981 unique nodes. These overlapping runs are not added to CI counts as distinct tests.
+- Final [CI run 44920205351](https://github.com/Arindam-Neel-X7/aegisops/actions/runs/44920205351) passed all four jobs: backend quality, frontend quality, core-service health and telemetry integration.
+- Backend CI: 1,877 passed, 148 integration tests deselected. Integration CI: 148 passed, 1,877 non-integration tests deselected. Frontend: three Jest tests plus lint, type-check and build passed. Deselections are not passes.
+- CI integration teardown and container cleanup passed. Final non-writing evidence verification exited zero.
+
+### Git closure and preservation
+
+Implementation commit: `bbcaf1478ccdd06e3f181dd823484aaab656667a` — exactly fourteen approved application, migration and test paths.
+
+CI repair commit: `39b28edf46c292875c832057cf42a2f1e6c133e9` — exactly three PostgreSQL admin DSN additions in `.github/workflows/ci.yml`. This closed the original missing-environment fixture setup failure without changing application code or tests.
+
+At release review, local/remote master matched the repair commit, worktree/staging were clean, both recovery stashes were intact, and all 3,949 protected baseline identities matched across five fields. The original G1 failed CI submission and frozen reports/receipts remain unchanged. This later documentation update is separate from that release-time Git snapshot.
+
+Final evidence: [CI repair report](<D:/AegisOps/Documents/Phase 4 Execution/Task 4.9/TASK_4.9-G1_CI_R1_Execution_Report.md>), [non-writing verification receipt](<D:/AegisOps/outputs/Task_4.9-G1-CI-R1_Submission_Receipt.json>) and the detailed [closure reference](architecture/task-4.9-incident-persistence.md). Local evidence lives outside the Git repository and must be preserved separately from a checkout.
+
+### Remaining boundaries and next action
+
+Task 4.12 retains responsibility for production non-bypass credential wiring. Kafka delivery is outside Task 4.9; publication-intent persistence is verified. The approved constraint-overlap and original-versus-fresh migration-audit qualifications remain in effect.
+
+**Task 4.9 is closed. Task 4.10 is not started and remains unauthorized.** The next action is to prepare/review its scope and obtain explicit execution authorization. No Phase 4 completion percentage, deployment completion or next-task execution is inferred from this documentation.
+
+
+## Phase 4 — Task 4.14: Regression and Closure Audit
+
+Updated: **2026-12-02 (Asia/Calcutta)**.
+
+Status: **R1 reconciliation independently approved; D1 documentation updated and pending independent review. Final Phase 4 approval/freeze pending. G1 unstarted. Phase 5 unauthorized and unstarted.**
+
+This entry supersedes the earlier Task 4.9 next-action snapshot for current project status. It records delivered Phase 4 work and the approved checkpoint evidence without declaring the PRD quality/latency objectives achieved or Phase 4 finally closed. The original Phase 0–3 and Task 4.9 narratives remain historical records.
+
+### Delivered Phase 4 capabilities
+
+- **4.10 — Blast-radius context and handoff:** bounded deterministic traversal, pinned topology fingerprints, exact affected-service/path/depth/direction/truncation context, and a strict facts-only Phase 5 handoff. No RCA ranking or Phase 5 consumer activation.
+- **4.11 — Evaluation harness and reports:** truth-separated controlled fixtures, fixed policies and seeds, raw outcomes, independently reconstructed JSON/CSV/figures/report/manifest, finite serialization and publication guards. Negative results and incomplete context remain visible.
+- **4.12 — Real Kafka publication and controlled runtime:** anomaly intake to durable PostgreSQL incident state, deterministic incident-event keys/payloads/headers/lineage, committed-state publication, fenced dispatch/recovery and replay-safe logical identities. Physical retries are distinguished from logical publications.
+- **4.13 — Observability and failure paths:** bounded evidence for eight stages, ten typed failure categories, propagated provenance, sink-failure isolation and semantic reproducibility without changing business results or exception identity.
+- **4.14 — Regression and closure audit:** approved A1, Q1-R2, I1-R1, E1, S1 and R1 evidence; 42 requirement dispositions and 34 effective command slots reconciled. D1 changes documentation only; Git publication is a separate future action.
+
+### Retained regression evidence and honest accounting
+
+- **3,099 unique backend passes:** 2,905 non-integration and 194 real integration nodes, disjoint and exactly reconciled to collection and JUnit identities; zero failures/errors/skips in the retained native Windows qualification. Frontend: 3 passed tests in 1 suite, plus retained lint, type-check and build evidence.
+- Pytest reported 570.43 seconds for the 2,905-node unit run and 1,620.64 seconds for the 194-node integration run. These are retained qualification observations, not fresh D1 measurements. Deselected nodes and historical overlapping runs are not added as extra passes.
+- **352 evaluation outcomes:** 32 warmups and 320 measured runs across 16 cases and two fixed policies. Both complete ten-artifact evaluation packages remain frozen; independent recomputation and semantic repetition checks passed. No test, evaluation worker, tuning or artifact regeneration was executed during D1.
+- Per policy, measured outcomes remain 150 SUCCESS and 10 CONTEXT_UNAVAILABLE; warmups remain 15 SUCCESS and one CONTEXT_UNAVAILABLE. The 20 measured plus two warmup unavailable-context outcomes remain in accounting. False merges, false splits, total misses and unavailable truth-dependent metrics are not omitted or relabeled.
+- **Approved formatting debt remains:** 71 Python and 15 frontend legacy files. Global native formatting scans retain exit 1; approved scoped guards and strict checks pass. The original failed formatting attempts remain preserved, not treated as successful global scans.
+
+### E1 targets, measurements and limitations — retained without waiver
+
+| Policy | Target | Threshold | Measurement scope | Measured | Status | Reason |
+|---|---|---|---|---:|---|---|
+| reference | controlled_budget | <5000000000ns | controlled_compute_p95 | 13925200.000000000000 | NOT_DEMONSTRATED | incomplete_successful_grouping_coverage |
+| reference | known_pattern_quality_proxy | >9/10 | eight_canonical_exact_partition | 0.125000000000 | MISSED | None |
+| reference | live_grouping_latency | <5s | live_orchestration | None | NOT_MEASURED | outside_task_4.11_scope |
+| threshold_sensitivity | controlled_budget | <5000000000ns | controlled_compute_p95 | 13607200.000000000000 | NOT_DEMONSTRATED | incomplete_successful_grouping_coverage |
+| threshold_sensitivity | known_pattern_quality_proxy | >9/10 | eight_canonical_exact_partition | 0.125000000000 | MISSED | None |
+| threshold_sensitivity | live_grouping_latency | <5s | live_orchestration | None | NOT_MEASURED | outside_task_4.11_scope |
+
+Both fixed policies achieved **0.125 canonical exact partition (1/8)**, missing the declared **>90%** quality proxy. This is a missed proxy target, not demonstrated production accuracy. Operational pair F1 remains 0/64 = 0; false merges, splits and missed truth groups remain in the package.
+
+Live-orchestration latency remains **NOT_MEASURED** (`outside_task_4.11_scope`). Controlled-compute p95 is about 13.93 ms for reference and 13.61 ms for threshold sensitivity, but the controlled budget remains **NOT_DEMONSTRATED** because successful-grouping coverage is incomplete. Worker-wall latency is a different scope. These timings do not establish the full PRD latency objective or waive the quality miss. Optional Plotly import warnings remain recorded; verified static SVG figures exist, while interactive Plotly plots are unavailable. No evaluation partition was tuned or unsuccessful outcome removed.
+
+### Integration cleanup and scope preservation
+
+The original I1 cleanup gate failed with 26 added Kafka groups and remains frozen as failed history. Approved I1-R1 reused the 194 test results, deleted only 25 inactive exact-allowlisted groups, recorded one already absent, and verified all 26 absent with the original 27 groups retained. PostgreSQL databases/roles, Neo4j inventories, fixture namespaces and the owned readiness process reconciled; six services retained their identities and healthy status at qualification. D1 performs no infrastructure operation or new live-readiness check. The retained integration suite's OpenSearch restart preserved its named volume; intentional Kafka records and telemetry-store test data are not claimed byte-restored.
+
+S1 classified **75 paths across 17 commits**: 67 additions, 8 approved Phase 3 exceptions, 198 unchanged Phase 3 Git blobs and zero deletions. It classified 21 boundary candidates and 26 additional sensitive-text lines, finding no activated Phase 5–9 implementation. These are the preserved S1 snapshot counts; this separately authorized D1 progress-file change does not rewrite that historical audit. The existing unrelated Task 4.9 architecture note remains excluded and unchanged.
+
+### Acceptance, publication and next action
+
+R1's **AC01–AC03 reconcile under the approved amendments**. **AC04 remains pending final Phase 4 approval and freeze**. Independent R1 approval accepts the evidence reconciliation for progression to D1; it does not waive E1's missed targets or grant final Phase 4/product acceptance.
+
+The existing implementation HEAD is `0e7668fe0fcb60f0a3d0c19833f29b042d617185` (Task 4.13 CI repair). No Task 4.14-G1 commit, push or new CI run has occurred. Historical Linux CI's 19 native-Windows test skips remain historical skips; they are not relabeled as Linux passes. This progress update is uncommitted, and the index and both recovery stashes remain unchanged.
+
+**Next action: independent D1 documentation review.** Only after approval and separate explicit authorization may G1 stage an exact approved path set, commit, push and inspect CI. Final Phase 4 release approval/freeze and any later Phase 5 authorization remain separate. No Phase 4 completion percentage, production-readiness claim or next-stage execution is inferred here.
+
+Evidence: [R1 final report](<D:/AegisOps/Documents/Phase 4 Execution/Task 4.14/TASK_4.14-R1_Execution_Report.md>), [R1 non-writing receipt](<D:/AegisOps/outputs/Task_4.14-R1_Submission_Receipt.json>), [42-row reconciliation](<D:/AegisOps/outputs/Task_4.14-R1-evidence/04_acceptance_reconciliation.json>), [E1 findings](<D:/AegisOps/outputs/Task_4.14-R1-evidence/05_evaluation_findings.json>) and [I1-R1 cleanup report](<D:/AegisOps/Documents/Phase 4 Execution/Task 4.14/TASK_4.14-I1-R1_Execution_Report.md>). These local evidence packages are external to Git and must be preserved separately from a checkout. D1's eventual report and external receipt record the actual documentation verification; they are not preclaimed by this entry.
