@@ -1130,7 +1130,7 @@ async def _v1_seed_vm_bulk(
     window_start: datetime,
     window_end: datetime,
 ) -> str:
-    """Bulk-import metric rows via /api/v1/import NDJSON, wait for visibility, return SHA-256."""
+    """Import disposable rows, flush test storage, then require exact visibility."""
     ndjson_lines = [json.dumps(r, separators=(",", ":")) for r in rows]
     resp = await admin_client.post(
         f"{vm_url}/api/v1/import",
@@ -1138,8 +1138,15 @@ async def _v1_seed_vm_bulk(
         headers={"Content-Type": "application/x-ndjson"},
     )
     assert resp.status_code == 204
+    # Import acceptance does not make buffered samples immediately searchable.
+    # This administrative barrier belongs only to fixture setup, not RCA readers.
+    flushed = await admin_client.post(f"{vm_url}/internal/force_flush")
+    assert (
+        flushed.status_code == 200
+    ), f"VictoriaMetrics fixture flush failed: HTTP {flushed.status_code}"
     selector = f'{{run_id="{run_id}"}}'
     raw_sorted = b""
+    observed_count = 0
     for _ in range(40):
         probe = await admin_client.post(
             f"{vm_url}/api/v1/export",
@@ -1151,13 +1158,15 @@ async def _v1_seed_vm_bulk(
         )
         assert probe.status_code == 200
         lines = [ln for ln in probe.content.splitlines() if ln.strip()]
+        observed_count = len(lines)
         if len(lines) == len(rows):
             raw_sorted = b"\n".join(sorted(lines))
             break
         await asyncio.sleep(0.25)
-    assert (
-        raw_sorted
-    ), f"Expected {len(rows)} seeded VM series for run_id={run_id} to become visible"
+    assert raw_sorted, (
+        f"Expected {len(rows)} seeded VM series for run_id={run_id} to become visible; "
+        f"last_export_rows={observed_count} after 40 attempts"
+    )
     return hashlib.sha256(raw_sorted).hexdigest()
 
 
