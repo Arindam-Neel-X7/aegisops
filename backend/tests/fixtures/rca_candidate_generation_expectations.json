@@ -1,0 +1,2231 @@
+{
+  "schema_version": "task5.5-a1-r2-effective-fixture-expectations/1.2",
+  "task": "5.5-A1-R2",
+  "specification_provenance": "independent_pre_implementation_manual_specification",
+  "total_fixtures": 33,
+  "fixtures": [
+    {
+      "fixture_id": "F55-01",
+      "anchor_case_id": "RCA-DEV-01",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "api-gateway",
+        "order-service"
+      ],
+      "input_summary": "order-service metric.cpu_saturation; api-gateway metric.latency_degradation",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "api-gateway",
+          "service_id": "a423c462-9e3d-5df7-9b88-2a71637a958f",
+          "category": "dependency_latency",
+          "candidate_id": "142c9536-4f42-5bb9-89d6-998ac58fab2a",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "api-gateway"
+              ],
+              "nodes": [
+                "a423c462-9e3d-5df7-9b88-2a71637a958f"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        },
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "cpu_saturation",
+          "candidate_id": "b4fe443f-1c91-5841-935d-9919672adb5f",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "api-gateway",
+                "order-service"
+              ],
+              "nodes": [
+                "a423c462-9e3d-5df7-9b88-2a71637a958f",
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            },
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "client",
+          "reason": "EXCLUDED_SERVICE_TYPE"
+        },
+        {
+          "service_name": "payment-service",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        },
+        {
+          "service_name": "inventory-service",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        },
+        {
+          "service_name": "notification-service",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        },
+        {
+          "service_name": "database",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-02",
+      "anchor_case_id": "RCA-DEV-09",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Nonmember database (2 hops downstream) metric.connection_pool_saturation; member order-service has 0 observations",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "database",
+          "service_id": "a50eab12-f3a8-544a-be74-060c56b3e254",
+          "category": "connection_exhaustion",
+          "candidate_id": "50e99001-4c94-53ef-b8a0-04e8900c0dba",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "payment-service",
+                "database"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+                "a50eab12-f3a8-544a-be74-060c56b3e254"
+              ],
+              "edge_types": [
+                "sync",
+                "data"
+              ],
+              "direction": "DOWNSTREAM"
+            },
+            {
+              "node_names": [
+                "order-service",
+                "inventory-service",
+                "database"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "936fb446-a6f1-5cf9-88d2-65789b6e6eae",
+                "a50eab12-f3a8-544a-be74-060c56b3e254"
+              ],
+              "edge_types": [
+                "sync",
+                "data"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "api-gateway",
+          "reason": "NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS"
+        },
+        {
+          "service_name": "client",
+          "reason": "EXCLUDED_SERVICE_TYPE"
+        },
+        {
+          "service_name": "order-service",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-03",
+      "anchor_case_id": "RCA-EVAL-ISO-09",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "api-gateway",
+        "order-service"
+      ],
+      "input_summary": "Nonmember database reached from order-service (2 hops) and api-gateway (3 hops) -> 4 acyclic DOWNSTREAM paths",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "database",
+          "service_id": "a50eab12-f3a8-544a-be74-060c56b3e254",
+          "category": "connection_exhaustion",
+          "candidate_id": "50e99001-4c94-53ef-b8a0-04e8900c0dba",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "api-gateway",
+                "order-service",
+                "payment-service",
+                "database"
+              ],
+              "nodes": [
+                "a423c462-9e3d-5df7-9b88-2a71637a958f",
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+                "a50eab12-f3a8-544a-be74-060c56b3e254"
+              ],
+              "edge_types": [
+                "sync",
+                "sync",
+                "data"
+              ],
+              "direction": "DOWNSTREAM"
+            },
+            {
+              "node_names": [
+                "api-gateway",
+                "order-service",
+                "inventory-service",
+                "database"
+              ],
+              "nodes": [
+                "a423c462-9e3d-5df7-9b88-2a71637a958f",
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "936fb446-a6f1-5cf9-88d2-65789b6e6eae",
+                "a50eab12-f3a8-544a-be74-060c56b3e254"
+              ],
+              "edge_types": [
+                "sync",
+                "sync",
+                "data"
+              ],
+              "direction": "DOWNSTREAM"
+            },
+            {
+              "node_names": [
+                "order-service",
+                "payment-service",
+                "database"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+                "a50eab12-f3a8-544a-be74-060c56b3e254"
+              ],
+              "edge_types": [
+                "sync",
+                "data"
+              ],
+              "direction": "DOWNSTREAM"
+            },
+            {
+              "node_names": [
+                "order-service",
+                "inventory-service",
+                "database"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "936fb446-a6f1-5cf9-88d2-65789b6e6eae",
+                "a50eab12-f3a8-544a-be74-060c56b3e254"
+              ],
+              "edge_types": [
+                "sync",
+                "data"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "client",
+          "reason": "EXCLUDED_SERVICE_TYPE"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-04",
+      "anchor_case_id": "RCA-DEV-10",
+      "topology_key": "cyclic",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Cyclic topology (database -> order-service back-edge); payment-service metric.latency_degradation",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "payment-service",
+          "service_id": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "category": "dependency_latency",
+          "candidate_id": "d044f100-2eda-5f6c-8931-05d7b099a2c3",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "payment-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "api-gateway",
+          "reason": "NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS"
+        },
+        {
+          "service_name": "client",
+          "reason": "EXCLUDED_SERVICE_TYPE"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-05",
+      "anchor_case_id": "RCA-EVAL-ISO-10",
+      "topology_key": "cyclic",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Cyclic topology; nonmember database metric.network_unreachable",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "database",
+          "service_id": "a50eab12-f3a8-544a-be74-060c56b3e254",
+          "category": "dependency_failure",
+          "candidate_id": "c7234d5c-f1ff-5cb9-b5e8-c8e8d20d525d",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "payment-service",
+                "database"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+                "a50eab12-f3a8-544a-be74-060c56b3e254"
+              ],
+              "edge_types": [
+                "sync",
+                "data"
+              ],
+              "direction": "DOWNSTREAM"
+            },
+            {
+              "node_names": [
+                "order-service",
+                "inventory-service",
+                "database"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "936fb446-a6f1-5cf9-88d2-65789b6e6eae",
+                "a50eab12-f3a8-544a-be74-060c56b3e254"
+              ],
+              "edge_types": [
+                "sync",
+                "data"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "api-gateway",
+          "reason": "NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS"
+        },
+        {
+          "service_name": "client",
+          "reason": "EXCLUDED_SERVICE_TYPE"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-06",
+      "anchor_case_id": "RCA-EVAL-ISO-11",
+      "topology_key": "disconnected",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Disconnected notification-service has metric.memory_exhaustion -> excluded (P2 NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS); member order-service emits unknown_cause",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "unknown_cause",
+          "candidate_id": "b73a7a77-7b78-58b6-907f-b17d83a55d0b",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 0,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_TOPOLOGY_ONLY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "notification-service",
+          "reason": "NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-07",
+      "anchor_case_id": "S15-GRAPH-03-UNIT",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Evidence item references a ghost service_id absent from topology_snapshot.nodes",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "unknown_cause",
+          "candidate_id": "b73a7a77-7b78-58b6-907f-b17d83a55d0b",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 0,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_TOPOLOGY_ONLY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": null,
+          "reason": "SERVICE_ABSENT_FROM_TOPOLOGY"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-08",
+      "anchor_case_id": "RCA-DEV-11",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Equal-distance siblings payment-service and inventory-service both observe metric.error_rate_spike",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "payment-service",
+          "service_id": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "category": "error_rate_spike",
+          "candidate_id": "8ab97301-5329-5b24-8d4e-44e7d2cf0547",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "payment-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY"
+          ]
+        },
+        {
+          "service_name": "inventory-service",
+          "service_id": "936fb446-a6f1-5cf9-88d2-65789b6e6eae",
+          "category": "error_rate_spike",
+          "candidate_id": "3a040fc2-8fde-5db0-8463-ce6550dd64da",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "inventory-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "936fb446-a6f1-5cf9-88d2-65789b6e6eae"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": []
+    },
+    {
+      "fixture_id": "F55-09",
+      "anchor_case_id": "RCA-CAL-12",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "notification-service",
+        "payment-service"
+      ],
+      "input_summary": "Simultaneous independent multi-fault on incomparable sibling members",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "notification-service",
+          "service_id": "10ed11a8-4faf-50f5-9903-2417c842278c",
+          "category": "memory_exhaustion",
+          "candidate_id": "7af3b4ee-c843-5602-9643-6e46efa39ab1",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "notification-service"
+              ],
+              "nodes": [
+                "10ed11a8-4faf-50f5-9903-2417c842278c"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        },
+        {
+          "service_name": "payment-service",
+          "service_id": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "category": "cpu_saturation",
+          "candidate_id": "bb80b5cc-7ac3-5f4b-a4c5-7b2ab2f51ec6",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "payment-service"
+              ],
+              "nodes": [
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": []
+    },
+    {
+      "fixture_id": "F55-10",
+      "anchor_case_id": "RCA-DEV-15",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Shared log.resource_exhaustion + counter.cpu_healthy on order-service -> 3 causes; counter attaches ONLY to cpu_saturation",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "connection_exhaustion",
+          "candidate_id": "a8255f7f-ec09-5988-8690-18b4c4f48f3c",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        },
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "cpu_saturation",
+          "candidate_id": "b4fe443f-1c91-5841-935d-9919672adb5f",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 1,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        },
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "memory_exhaustion",
+          "candidate_id": "b6a7f884-02ed-5a5e-93b6-e373afe4d8e4",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": []
+    },
+    {
+      "fixture_id": "F55-11a-baseline",
+      "anchor_case_id": "RCA-DEV-08",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "api-gateway",
+        "order-service"
+      ],
+      "input_summary": "RCA-DEV-08 under baseline (opensearch_changes disabled): order-service metric.error_rate_spike + log.application_error -> 1 candidate error_rate_spike (sup=2, ctr=0, 2 paths); zero unknown_cause",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "error_rate_spike",
+          "candidate_id": "50508b41-8cfc-56c3-b783-c0be9bf436c5",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 2,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "api-gateway",
+                "order-service"
+              ],
+              "nodes": [
+                "a423c462-9e3d-5df7-9b88-2a71637a958f",
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            },
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "api-gateway",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-11a-with-changes",
+      "anchor_case_id": "RCA-DEV-08",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_with_changes",
+      "members": [
+        "api-gateway",
+        "order-service"
+      ],
+      "input_summary": "RCA-DEV-08 under with_changes: order-service change.deployment_config + metric.error_rate_spike + log.application_error -> 2 candidates (bad_deployment_config sup=1, error_rate_spike sup=2; 2 paths each)",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "bad_deployment_config",
+          "candidate_id": "4077ae3d-f600-563d-9dc3-b2efad767786",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "api-gateway",
+                "order-service"
+              ],
+              "nodes": [
+                "a423c462-9e3d-5df7-9b88-2a71637a958f",
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            },
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        },
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "error_rate_spike",
+          "candidate_id": "50508b41-8cfc-56c3-b783-c0be9bf436c5",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 2,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "api-gateway",
+                "order-service"
+              ],
+              "nodes": [
+                "a423c462-9e3d-5df7-9b88-2a71637a958f",
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            },
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "api-gateway",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-11b-baseline",
+      "anchor_case_id": "RCA-CAL-11",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "RCA-CAL-11 under baseline (opensearch_changes disabled): counter.error_rate_healthy alone -> unknown_cause(sup=0, ctr=0, ASSUMP_COUNTEREVIDENCE_ONLY); counterevidence never creates specific cause",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "unknown_cause",
+          "candidate_id": "b73a7a77-7b78-58b6-907f-b17d83a55d0b",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 0,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_COUNTEREVIDENCE_ONLY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": []
+    },
+    {
+      "fixture_id": "F55-11b-with-changes",
+      "anchor_case_id": "RCA-CAL-11",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_with_changes",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "RCA-CAL-11 under with_changes: order-service change.deployment_config + counter.error_rate_healthy -> bad_deployment_config(sup=1, ctr=1)",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "bad_deployment_config",
+          "candidate_id": "4077ae3d-f600-563d-9dc3-b2efad767786",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 1,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": []
+    },
+    {
+      "fixture_id": "F55-12",
+      "anchor_case_id": "RCA-DEV-12",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Zero observations across all available providers -> single topology-only member unknown_cause fallback",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "unknown_cause",
+          "candidate_id": "b73a7a77-7b78-58b6-907f-b17d83a55d0b",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 0,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_TOPOLOGY_ONLY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "payment-service",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        },
+        {
+          "service_name": "inventory-service",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        },
+        {
+          "service_name": "notification-service",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        },
+        {
+          "service_name": "database",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-13",
+      "anchor_case_id": "RCA-EVAL-ISO-24",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Unclassified symptom (symptom.unclassified) on order-service -> unknown_cause(sup=0, ASSUMP_UNCLASSIFIED_SYMPTOMS)",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "unknown_cause",
+          "candidate_id": "b73a7a77-7b78-58b6-907f-b17d83a55d0b",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 0,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_UNCLASSIFIED_SYMPTOMS"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": []
+    },
+    {
+      "fixture_id": "F55-14a",
+      "anchor_case_id": "ANTI-MARGIN-STEAL",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "order-service cpu_saturation + payment-service symptom.unclassified -> payment-service deferred (UNCLASSIFIED_ONLY_DEFERRED_TO_SPECIFIC_CAUSES); 0 unknown_cause emitted",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "cpu_saturation",
+          "candidate_id": "b4fe443f-1c91-5841-935d-9919672adb5f",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "payment-service",
+          "reason": "UNCLASSIFIED_ONLY_DEFERRED_TO_SPECIFIC_CAUSES"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-14b",
+      "anchor_case_id": "REDACTED-ONLY-AND-MIXED-TIER2B",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "order-service redacted log.unclassified (observed_value=None, redacted=True) + counter.cpu_healthy -> unknown_cause(sup=0, ctr=0, ASSUMP_COUNTEREVIDENCE_ONLY + ASSUMP_REDACTED_OR_UNAVAILABLE)",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "unknown_cause",
+          "candidate_id": "b73a7a77-7b78-58b6-907f-b17d83a55d0b",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 0,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_COUNTEREVIDENCE_ONLY",
+            "ASSUMP_REDACTED_OR_UNAVAILABLE"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": []
+    },
+    {
+      "fixture_id": "F55-15",
+      "anchor_case_id": "RCA-EVAL-ISO-21",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "3 distinct duplicate log.application_error EvidenceItems on order-service -> single CandidateCause(order-service, error_rate_spike, sup=3)",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "error_rate_spike",
+          "candidate_id": "50508b41-8cfc-56c3-b783-c0be9bf436c5",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 3,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": []
+    },
+    {
+      "fixture_id": "F55-16",
+      "anchor_case_id": "TOP-K-PRESERVATION",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "All 5 reachable services observe distinct compatible symptoms: notification=memory_exhaustion, payment=dependency_latency, inventory=error_rate_spike, database=connection_exhaustion, order=cpu_saturation -> all 5 (> top_k=3) preserved in canonical order",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "notification-service",
+          "service_id": "10ed11a8-4faf-50f5-9903-2417c842278c",
+          "category": "memory_exhaustion",
+          "candidate_id": "7af3b4ee-c843-5602-9643-6e46efa39ab1",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "notification-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "10ed11a8-4faf-50f5-9903-2417c842278c"
+              ],
+              "edge_types": [
+                "async"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY"
+          ]
+        },
+        {
+          "service_name": "payment-service",
+          "service_id": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "category": "dependency_latency",
+          "candidate_id": "d044f100-2eda-5f6c-8931-05d7b099a2c3",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "payment-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY"
+          ]
+        },
+        {
+          "service_name": "inventory-service",
+          "service_id": "936fb446-a6f1-5cf9-88d2-65789b6e6eae",
+          "category": "error_rate_spike",
+          "candidate_id": "3a040fc2-8fde-5db0-8463-ce6550dd64da",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "inventory-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "936fb446-a6f1-5cf9-88d2-65789b6e6eae"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY"
+          ]
+        },
+        {
+          "service_name": "database",
+          "service_id": "a50eab12-f3a8-544a-be74-060c56b3e254",
+          "category": "connection_exhaustion",
+          "candidate_id": "50e99001-4c94-53ef-b8a0-04e8900c0dba",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "payment-service",
+                "database"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+                "a50eab12-f3a8-544a-be74-060c56b3e254"
+              ],
+              "edge_types": [
+                "sync",
+                "data"
+              ],
+              "direction": "DOWNSTREAM"
+            },
+            {
+              "node_names": [
+                "order-service",
+                "inventory-service",
+                "database"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "936fb446-a6f1-5cf9-88d2-65789b6e6eae",
+                "a50eab12-f3a8-544a-be74-060c56b3e254"
+              ],
+              "edge_types": [
+                "sync",
+                "data"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY"
+          ]
+        },
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "cpu_saturation",
+          "candidate_id": "b4fe443f-1c91-5841-935d-9919672adb5f",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "api-gateway",
+          "reason": "NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS"
+        },
+        {
+          "service_name": "client",
+          "reason": "EXCLUDED_SERVICE_TYPE"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-17",
+      "anchor_case_id": "RCA-EVAL-ISO-13",
+      "topology_key": "wide-65-node",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "wide-65-node (65 reachable nodes > 64; 184 simple paths inside retained 64 > 128); order-service metric.cpu_saturation",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "cpu_saturation",
+          "candidate_id": "b4fe443f-1c91-5841-935d-9919672adb5f",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_TRUNCATED_UNIVERSE"
+          ]
+        }
+      ],
+      "expected_retained_reachable_service_count": 64,
+      "expected_64th_retained_service": {
+        "name": "wide-svc-16",
+        "service_id": "deeb7a4d-323d-5f2e-86b8-2fb70fce1f83",
+        "depth": 2
+      },
+      "expected_65th_dropped_service": {
+        "name": "wide-svc-24",
+        "service_id": "efcf0e34-e4c8-5431-9f68-c9a9b6b1109e",
+        "depth": 2,
+        "reason": "REACHABLE_SERVICE_CAP_EXCEEDED"
+      },
+      "expected_truncated": true,
+      "expected_truncation_reasons": [
+        "GRAPH_PATH_ENUMERATION_CAP",
+        "REACHABLE_SERVICE_CAP"
+      ],
+      "expected_ledger_complete": false,
+      "expected_unexplored_frontier_present": true,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "wide-svc-24",
+          "reason": "REACHABLE_SERVICE_CAP_EXCEEDED"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-18a",
+      "anchor_case_id": "ABLATION-SYMPTOM-ONLY-MAX-HOPS-0",
+      "topology_key": "canonical",
+      "policy_variant": "ablation_symptom_only",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "max_hops=0 on canonical with nonmember database metric.connection_pool_saturation -> database excluded (NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS), order-service emits unknown_cause with truncated=False",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "unknown_cause",
+          "candidate_id": "b73a7a77-7b78-58b6-907f-b17d83a55d0b",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 0,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_TOPOLOGY_ONLY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "database",
+          "reason": "NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-18b",
+      "anchor_case_id": "BUDGET-TIGHT-CANONICAL-MAX-HOPS-1",
+      "topology_key": "canonical",
+      "policy_variant": "budget_tight_variant",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "max_hops=1, max_candidates=16 on canonical with payment-service latency (depth 1) + database connection_pool (depth 2) -> payment-service retained, database excluded (NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS), truncated=False",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "payment-service",
+          "service_id": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "category": "dependency_latency",
+          "candidate_id": "d044f100-2eda-5f6c-8931-05d7b099a2c3",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "payment-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "database",
+          "reason": "NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-18c",
+      "anchor_case_id": "BUDGET-TIGHT-WIDE-65-CAP-16",
+      "topology_key": "wide-65-node",
+      "policy_variant": "budget_tight_variant",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "max_hops=1, max_candidates=16 on wide-65-node with order-service cpu_saturation -> 16 retained services (up to wide-svc-48), wide-svc-59 dropped at 17th slot (REACHABLE_SERVICE_CAP only; 15 paths <= 128)",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "cpu_saturation",
+          "candidate_id": "b4fe443f-1c91-5841-935d-9919672adb5f",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_TRUNCATED_UNIVERSE"
+          ]
+        }
+      ],
+      "expected_retained_reachable_service_count": 16,
+      "expected_16th_retained_service": {
+        "name": "wide-svc-48",
+        "service_id": "5d91f10e-35f3-57ff-bb2e-2b21e2da7b04",
+        "depth": 1
+      },
+      "expected_17th_dropped_service": {
+        "name": "wide-svc-59",
+        "service_id": "5fe8cfc2-4c4e-5cef-809e-b3e299c8f4b9",
+        "depth": 1,
+        "reason": "REACHABLE_SERVICE_CAP_EXCEEDED"
+      },
+      "expected_truncated": true,
+      "expected_truncation_reasons": [
+        "REACHABLE_SERVICE_CAP"
+      ],
+      "expected_ledger_complete": false,
+      "expected_unexplored_frontier_present": true,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "wide-svc-59",
+          "reason": "REACHABLE_SERVICE_CAP_EXCEEDED"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-19a",
+      "anchor_case_id": "TIGHT-PATH-CAP-BOTH-REASONS-B1",
+      "topology_key": "synthetic_4node_star",
+      "synthetic_topology": {
+        "nodes": {
+          "order-service": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "notification-service": "10ed11a8-4faf-50f5-9903-2417c842278c",
+          "payment-service": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "inventory-service": "936fb446-a6f1-5cf9-88d2-65789b6e6eae"
+        },
+        "edges": [
+          {
+            "upstream": "order-service",
+            "downstream": "notification-service",
+            "dependency_type": "async"
+          },
+          {
+            "upstream": "order-service",
+            "downstream": "payment-service",
+            "dependency_type": "sync"
+          },
+          {
+            "upstream": "order-service",
+            "downstream": "inventory-service",
+            "dependency_type": "sync"
+          }
+        ]
+      },
+      "policy_variant": "custom_max_topology_paths_2",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "3 symptomatic DEPENDENCY services (notification, payment, inventory) under max_topology_paths=2 -> 3 non-trivial paths (>2) sets GRAPH_PATH_ENUMERATION_CAP; Pass 1 allocates 1 path each to notification (10ed...) & payment (2b8e...), drops inventory (936f...) via PATH_CAP_EXCEEDED + GLOBAL_PATH_CAP; sum(paths)==2",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "notification-service",
+          "service_id": "10ed11a8-4faf-50f5-9903-2417c842278c",
+          "category": "memory_exhaustion",
+          "candidate_id": "7af3b4ee-c843-5602-9643-6e46efa39ab1",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "notification-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "10ed11a8-4faf-50f5-9903-2417c842278c"
+              ],
+              "edge_types": [
+                "async"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY",
+            "ASSUMP_TRUNCATED_UNIVERSE"
+          ]
+        },
+        {
+          "service_name": "payment-service",
+          "service_id": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "category": "error_rate_spike",
+          "candidate_id": "8ab97301-5329-5b24-8d4e-44e7d2cf0547",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "payment-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY",
+            "ASSUMP_TRUNCATED_UNIVERSE"
+          ]
+        }
+      ],
+      "expected_truncated": true,
+      "expected_truncation_reasons": [
+        "GLOBAL_PATH_CAP",
+        "GRAPH_PATH_ENUMERATION_CAP"
+      ],
+      "expected_ledger_complete": false,
+      "expected_unexplored_frontier_present": true,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "inventory-service",
+          "category": "error_rate_spike",
+          "reason": "PATH_CAP_EXCEEDED"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-19b",
+      "anchor_case_id": "TIGHT-PATH-CAP-GLOBAL-ONLY-B1",
+      "topology_key": "synthetic_3node_star",
+      "synthetic_topology": {
+        "nodes": {
+          "order-service": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "payment-service": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "inventory-service": "936fb446-a6f1-5cf9-88d2-65789b6e6eae"
+        },
+        "edges": [
+          {
+            "upstream": "order-service",
+            "downstream": "payment-service",
+            "dependency_type": "sync"
+          },
+          {
+            "upstream": "order-service",
+            "downstream": "inventory-service",
+            "dependency_type": "sync"
+          }
+        ]
+      },
+      "policy_variant": "custom_max_topology_paths_2",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Isolated GLOBAL_PATH_CAP without GRAPH_PATH_ENUMERATION_CAP: 2 non-trivial paths (<=2) + 1 member self-path = 3 total paths > 2; Pass 1 allocates order-service self-path + payment-service path, drops inventory-service via PATH_CAP_EXCEEDED; truncation_reasons==['GLOBAL_PATH_CAP']",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "payment-service",
+          "service_id": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "category": "error_rate_spike",
+          "candidate_id": "8ab97301-5329-5b24-8d4e-44e7d2cf0547",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "payment-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY",
+            "ASSUMP_TRUNCATED_UNIVERSE"
+          ]
+        },
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "cpu_saturation",
+          "candidate_id": "b4fe443f-1c91-5841-935d-9919672adb5f",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_TRUNCATED_UNIVERSE"
+          ]
+        }
+      ],
+      "expected_truncated": true,
+      "expected_truncation_reasons": [
+        "GLOBAL_PATH_CAP"
+      ],
+      "expected_ledger_complete": false,
+      "expected_unexplored_frontier_present": true,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "inventory-service",
+          "category": "error_rate_spike",
+          "reason": "PATH_CAP_EXCEEDED"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-19c",
+      "anchor_case_id": "BOUNDED-128-EXCLUDED-LEDGER-200-NODE-B5",
+      "topology_key": "synthetic_200node_fanout",
+      "synthetic_topology": {
+        "node_count": 200,
+        "edge_count": 199,
+        "root": {
+          "name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd"
+        },
+        "deterministic_leaf_namespace": "aegisops.rca.evaluation-fixture/v1",
+        "deterministic_leaf_template": "f55-19c:service:fan-svc-{001..199}",
+        "expected_64th_retained_leaf": {
+          "name": "fan-svc-039",
+          "service_id": "491c254a-82ec-50aa-a9e7-627251acc4ad"
+        },
+        "expected_65th_dropped_leaf": {
+          "name": "fan-svc-110",
+          "service_id": "4b8cbd70-c611-584a-bab1-42d08a8d5215"
+        }
+      },
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "200-node 1-hop fan-out with order-service cpu_saturation -> 64 retained services (63 non-trivial paths <= 128), 63 P3 NO_COMPATIBLE_SYMPTOM_OBSERVED + 136 P4 REACHABLE_SERVICE_CAP_EXCEEDED = 199 inspected exclusions -> len(ledger.excluded)==128, excluded_entries_omitted_count==71, zero NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "cpu_saturation",
+          "candidate_id": "b4fe443f-1c91-5841-935d-9919672adb5f",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_TRUNCATED_UNIVERSE"
+          ]
+        }
+      ],
+      "expected_ledger_excluded_len": 128,
+      "expected_ledger_excluded_omitted_count": 71,
+      "expected_excluded_counts_by_reason": [
+        {
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED",
+          "count": 63
+        },
+        {
+          "reason": "REACHABLE_SERVICE_CAP_EXCEEDED",
+          "count": 136
+        }
+      ],
+      "expected_truncated": true,
+      "expected_truncation_reasons": [
+        "REACHABLE_SERVICE_CAP"
+      ],
+      "expected_ledger_complete": false,
+      "expected_unexplored_frontier_present": true,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "fan-svc-110",
+          "reason": "REACHABLE_SERVICE_CAP_EXCEEDED"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-19d",
+      "anchor_case_id": "LEVEL-SYNC-BFS-DEPTH-2-ORDER-B3",
+      "topology_key": "synthetic_5node_level_sync",
+      "synthetic_topology": {
+        "nodes": {
+          "svc-m": "00000000-0000-5000-8000-000000000000",
+          "svc-a": "00010000-0000-5000-8000-000000000001",
+          "svc-b": "00020000-0000-5000-8000-000000000002",
+          "svc-y": "aaaa0000-0000-5000-8000-000000000003",
+          "svc-z": "ffff0000-0000-5000-8000-000000000004"
+        },
+        "edges": [
+          {
+            "upstream": "svc-m",
+            "downstream": "svc-a",
+            "dependency_type": "sync"
+          },
+          {
+            "upstream": "svc-m",
+            "downstream": "svc-b",
+            "dependency_type": "sync"
+          },
+          {
+            "upstream": "svc-a",
+            "downstream": "svc-z",
+            "dependency_type": "sync"
+          },
+          {
+            "upstream": "svc-b",
+            "downstream": "svc-y",
+            "dependency_type": "sync"
+          }
+        ]
+      },
+      "policy_variant": "custom_max_candidates_4_max_hops_2",
+      "members": [
+        "svc-m"
+      ],
+      "input_summary": "B3 counterexample: M->A(0001)->Z(ffff) and M->B(0002)->Y(aaaa) with max_candidates=4; both Y and Z have metric.error_rate_spike -> level-synchronized BFS retains Y(aaaa) at 4th slot and excludes Z(ffff) as REACHABLE_SERVICE_CAP_EXCEEDED",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "svc-y",
+          "service_id": "aaaa0000-0000-5000-8000-000000000003",
+          "category": "error_rate_spike",
+          "candidate_id": "31563213-0e47-54c0-92ee-9d10ab5c9fcd",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "svc-m",
+                "svc-b",
+                "svc-y"
+              ],
+              "nodes": [
+                "00000000-0000-5000-8000-000000000000",
+                "00020000-0000-5000-8000-000000000002",
+                "aaaa0000-0000-5000-8000-000000000003"
+              ],
+              "edge_types": [
+                "sync",
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY",
+            "ASSUMP_TRUNCATED_UNIVERSE"
+          ]
+        }
+      ],
+      "expected_truncated": true,
+      "expected_truncation_reasons": [
+        "REACHABLE_SERVICE_CAP"
+      ],
+      "expected_ledger_complete": false,
+      "expected_unexplored_frontier_present": true,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "svc-z",
+          "reason": "REACHABLE_SERVICE_CAP_EXCEEDED"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-20a",
+      "anchor_case_id": "RCA-EVAL-ISO-16",
+      "topology_key": "stale-canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Stale topology (age 4265s > 3600s, topology.available=False, vm/logs available=True) with payment-service latency -> emits payment-service:dependency_latency with ASSUMP_NONMEMBER_DEPENDENCY + ASSUMP_TOPOLOGY_STALE (NOT ASSUMP_PARTIAL_PROVIDER_COVERAGE), topology_available=False, truncated=False",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "payment-service",
+          "service_id": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "category": "dependency_latency",
+          "candidate_id": "d044f100-2eda-5f6c-8931-05d7b099a2c3",
+          "origin": "DEPENDENCY",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service",
+                "payment-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd",
+                "2b8e9c49-61b0-5a53-821d-6193136b1db2"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_NONMEMBER_DEPENDENCY",
+            "ASSUMP_TOPOLOGY_STALE"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": false,
+      "expected_key_exclusions": [
+        {
+          "service_name": "api-gateway",
+          "reason": "NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS"
+        },
+        {
+          "service_name": "client",
+          "reason": "EXCLUDED_SERVICE_TYPE"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-20b",
+      "anchor_case_id": "EXTERNAL-MEMBER-ONLY",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "client"
+      ],
+      "input_summary": "Incident whose sole member is EXTERNAL client -> excluded as P1 EXCLUDED_SERVICE_TYPE, 0 traversal out of client, candidates=() (honest empty candidate set)",
+      "expected_candidates_canonical_order": [],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "client",
+          "reason": "EXCLUDED_SERVICE_TYPE"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-20c",
+      "anchor_case_id": "RCA-QUAL-08 & B2-NEGATIVE",
+      "topology_key": "canonical",
+      "policy_variant": "tampered_direction_or_smuggled_category",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "Negative rejection controls: (1) tampered candidate_direction='UPSTREAM' (RCA-QUAL-08); (2) baseline policy with smuggled EvidenceItem(provider='victoriametrics', source='METRIC', category='change.deployment_config') (B2) -> both raise RCACandidateGenerationError(stage='CANDIDATES', code='INVALID_HANDOFF', recoverable=False)",
+      "expected_error": {
+        "exception_type": "RCACandidateGenerationError",
+        "failure_stage": "CANDIDATES",
+        "failure_code": "INVALID_HANDOFF",
+        "recoverable": false
+      }
+    },
+    {
+      "fixture_id": "F55-20d",
+      "anchor_case_id": "PERMUTATION-INVARIANCE",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "api-gateway",
+        "order-service"
+      ],
+      "input_summary": "Reversed/shuffled topology nodes, edges, member_service_ids, evidence, and providers on RCA-DEV-01 yield byte-identical CandidateGenerationResult and identical generation_fingerprint",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "api-gateway",
+          "service_id": "a423c462-9e3d-5df7-9b88-2a71637a958f",
+          "category": "dependency_latency",
+          "candidate_id": "142c9536-4f42-5bb9-89d6-998ac58fab2a",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "api-gateway"
+              ],
+              "nodes": [
+                "a423c462-9e3d-5df7-9b88-2a71637a958f"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        },
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "cpu_saturation",
+          "candidate_id": "b4fe443f-1c91-5841-935d-9919672adb5f",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 1,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "api-gateway",
+                "order-service"
+              ],
+              "nodes": [
+                "a423c462-9e3d-5df7-9b88-2a71637a958f",
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [
+                "sync"
+              ],
+              "direction": "DOWNSTREAM"
+            },
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": []
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_permutation_byte_identical": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "client",
+          "reason": "EXCLUDED_SERVICE_TYPE"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-20e",
+      "anchor_case_id": "RCA-EVAL-ISO-15",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "input_summary": "R1-M3 positive ASSUMP_PARTIAL_PROVIDER_COVERAGE fixture (RCA-EVAL-ISO-15): topology & opensearch_logs available=True, victoriametrics available=False (UNAVAILABLE), 0 observations -> emits order-service:unknown_cause carrying ASSUMP_PARTIAL_PROVIDER_COVERAGE + ASSUMP_TOPOLOGY_ONLY (NOT ASSUMP_TOPOLOGY_STALE), topology_available=True, truncated=False",
+      "expected_candidates_canonical_order": [
+        {
+          "service_name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "category": "unknown_cause",
+          "candidate_id": "b73a7a77-7b78-58b6-907f-b17d83a55d0b",
+          "origin": "MEMBER",
+          "supporting_evidence_count": 0,
+          "contradictory_evidence_count": 0,
+          "topology_paths": [
+            {
+              "node_names": [
+                "order-service"
+              ],
+              "nodes": [
+                "fdface04-c1df-5daa-ab47-23debcebb2fd"
+              ],
+              "edge_types": [],
+              "direction": "DOWNSTREAM"
+            }
+          ],
+          "expected_assumption_keys": [
+            "ASSUMP_PARTIAL_PROVIDER_COVERAGE",
+            "ASSUMP_TOPOLOGY_ONLY"
+          ]
+        }
+      ],
+      "expected_truncated": false,
+      "expected_truncation_reasons": [],
+      "expected_ledger_complete": true,
+      "expected_unexplored_frontier_present": false,
+      "expected_topology_available": true,
+      "expected_key_exclusions": [
+        {
+          "service_name": "api-gateway",
+          "reason": "NOT_REACHABLE_DOWNSTREAM_WITHIN_HOPS"
+        },
+        {
+          "service_name": "client",
+          "reason": "EXCLUDED_SERVICE_TYPE"
+        },
+        {
+          "service_name": "payment-service",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        },
+        {
+          "service_name": "inventory-service",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        },
+        {
+          "service_name": "notification-service",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        },
+        {
+          "service_name": "database",
+          "reason": "NO_COMPATIBLE_SYMPTOM_OBSERVED"
+        }
+      ]
+    }
+  ]
+}

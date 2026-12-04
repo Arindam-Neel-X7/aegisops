@@ -1,0 +1,1703 @@
+{
+  "schema_version": "rca-candidate-qualification-inputs/1.0",
+  "cases": [
+    {
+      "fixture_id": "F55-01",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "api-gateway",
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 12,
+      "incident_last_seen_offset_seconds": 20,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        }
+      ],
+      "observations": [
+        {
+          "category": "metric.cpu_saturation",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 95.0,
+          "offset_seconds": 10,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "METRIC",
+          "unit": "percent"
+        },
+        {
+          "category": "metric.latency_degradation",
+          "missing_reason": null,
+          "observation_token": "obs-02",
+          "observed_value": 140.0,
+          "offset_seconds": 12,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "api-gateway",
+          "source": "METRIC",
+          "unit": "ms"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-02",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 12,
+      "incident_last_seen_offset_seconds": 20,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        }
+      ],
+      "observations": [
+        {
+          "category": "metric.connection_pool_saturation",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 100.0,
+          "offset_seconds": 10,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "database",
+          "source": "METRIC",
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-03",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "api-gateway",
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        }
+      ],
+      "observations": [
+        {
+          "category": "metric.connection_pool_saturation",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 99.0,
+          "offset_seconds": 245,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "database",
+          "source": "METRIC",
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-04",
+      "topology_key": "cyclic",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 12,
+      "incident_last_seen_offset_seconds": 20,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        }
+      ],
+      "observations": [
+        {
+          "category": "metric.latency_degradation",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 160.0,
+          "offset_seconds": 10,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "payment-service",
+          "source": "METRIC",
+          "unit": "ms"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-05",
+      "topology_key": "cyclic",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        }
+      ],
+      "observations": [
+        {
+          "category": "metric.network_unreachable",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 0.0,
+          "offset_seconds": 244,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "database",
+          "source": "METRIC",
+          "unit": "boolean_flag"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-06",
+      "topology_key": "disconnected",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        }
+      ],
+      "observations": [
+        {
+          "category": "metric.memory_exhaustion",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 95.0,
+          "offset_seconds": 244,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "notification-service",
+          "source": "METRIC",
+          "unit": "percent"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-07",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": [
+        {
+          "service_name": "ghost-service",
+          "category": "metric.cpu_saturation",
+          "observed_value": 95,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "percent",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-0"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-08",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 12,
+      "incident_last_seen_offset_seconds": 20,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        }
+      ],
+      "observations": [
+        {
+          "category": "metric.error_rate_spike",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 0.4,
+          "offset_seconds": 10,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "payment-service",
+          "source": "METRIC",
+          "unit": "ratio"
+        },
+        {
+          "category": "metric.error_rate_spike",
+          "missing_reason": null,
+          "observation_token": "obs-02",
+          "observed_value": 0.4,
+          "offset_seconds": 10,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "inventory-service",
+          "source": "METRIC",
+          "unit": "ratio"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-09",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "notification-service",
+        "payment-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 75,
+      "incident_last_seen_offset_seconds": 90,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 95
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 95
+        }
+      ],
+      "observations": [
+        {
+          "category": "metric.cpu_saturation",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 94.0,
+          "offset_seconds": 70,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "payment-service",
+          "source": "METRIC",
+          "unit": "percent"
+        },
+        {
+          "category": "metric.memory_exhaustion",
+          "missing_reason": null,
+          "observation_token": "obs-02",
+          "observed_value": 96.0,
+          "offset_seconds": 70,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "notification-service",
+          "source": "METRIC",
+          "unit": "percent"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-10",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 12,
+      "incident_last_seen_offset_seconds": 20,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        }
+      ],
+      "observations": [
+        {
+          "category": "log.resource_exhaustion",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 1.0,
+          "offset_seconds": 10,
+          "provider": "opensearch_logs",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "LOG",
+          "unit": "count"
+        },
+        {
+          "category": "counter.cpu_healthy",
+          "missing_reason": null,
+          "observation_token": "obs-02",
+          "observed_value": 18.0,
+          "offset_seconds": 15,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "METRIC",
+          "unit": "percent"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-11a-baseline",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "api-gateway",
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 12,
+      "incident_last_seen_offset_seconds": 20,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_changes",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        },
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        }
+      ],
+      "observations": [
+        {
+          "category": "change.deployment_config",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 1.0,
+          "offset_seconds": 10,
+          "provider": "opensearch_changes",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "OPERATIONAL_CHANGE",
+          "unit": "count"
+        },
+        {
+          "category": "metric.error_rate_spike",
+          "missing_reason": null,
+          "observation_token": "obs-02",
+          "observed_value": 0.35,
+          "offset_seconds": 10,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "METRIC",
+          "unit": "ratio"
+        },
+        {
+          "category": "log.application_error",
+          "missing_reason": null,
+          "observation_token": "obs-03",
+          "observed_value": 5.0,
+          "offset_seconds": 11,
+          "provider": "opensearch_logs",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "LOG",
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-11a-with-changes",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_with_changes",
+      "members": [
+        "api-gateway",
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 12,
+      "incident_last_seen_offset_seconds": 20,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_changes",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        },
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        }
+      ],
+      "observations": [
+        {
+          "category": "change.deployment_config",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 1.0,
+          "offset_seconds": 10,
+          "provider": "opensearch_changes",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "OPERATIONAL_CHANGE",
+          "unit": "count"
+        },
+        {
+          "category": "metric.error_rate_spike",
+          "missing_reason": null,
+          "observation_token": "obs-02",
+          "observed_value": 0.35,
+          "offset_seconds": 10,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "METRIC",
+          "unit": "ratio"
+        },
+        {
+          "category": "log.application_error",
+          "missing_reason": null,
+          "observation_token": "obs-03",
+          "observed_value": 5.0,
+          "offset_seconds": 11,
+          "provider": "opensearch_logs",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "LOG",
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-11b-baseline",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 75,
+      "incident_last_seen_offset_seconds": 90,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_changes",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 95
+        },
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 95
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 95
+        }
+      ],
+      "observations": [
+        {
+          "category": "change.deployment_config",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 1.0,
+          "offset_seconds": 77,
+          "provider": "opensearch_changes",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "OPERATIONAL_CHANGE",
+          "unit": "count"
+        },
+        {
+          "category": "counter.error_rate_healthy",
+          "missing_reason": null,
+          "observation_token": "obs-02",
+          "observed_value": 0.0,
+          "offset_seconds": 80,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "METRIC",
+          "unit": "ratio"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-11b-with-changes",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_with_changes",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 75,
+      "incident_last_seen_offset_seconds": 90,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_changes",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 95
+        },
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 95
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 95
+        }
+      ],
+      "observations": [
+        {
+          "category": "change.deployment_config",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 1.0,
+          "offset_seconds": 77,
+          "provider": "opensearch_changes",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "OPERATIONAL_CHANGE",
+          "unit": "count"
+        },
+        {
+          "category": "counter.error_rate_healthy",
+          "missing_reason": null,
+          "observation_token": "obs-02",
+          "observed_value": 0.0,
+          "offset_seconds": 80,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "METRIC",
+          "unit": "ratio"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-12",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 12,
+      "incident_last_seen_offset_seconds": 20,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        }
+      ],
+      "observations": []
+    },
+    {
+      "fixture_id": "F55-13",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        }
+      ],
+      "observations": [
+        {
+          "category": "symptom.unclassified",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 1.0,
+          "offset_seconds": 245,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "METRIC",
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-14a",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": [
+        {
+          "service_name": "order-service",
+          "category": "metric.cpu_saturation",
+          "observed_value": 95,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "percent",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-0"
+        },
+        {
+          "service_name": "payment-service",
+          "category": "symptom.unclassified",
+          "observed_value": 1,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "count",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-1"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-14b",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": [
+        {
+          "service_name": "order-service",
+          "category": "log.unclassified",
+          "observed_value": null,
+          "source": "LOG",
+          "provider": "opensearch_logs",
+          "unit": null,
+          "offset_seconds": 245,
+          "missing_reason": "REDACTED",
+          "redacted": true,
+          "observation_token": "unit-0"
+        },
+        {
+          "service_name": "order-service",
+          "category": "counter.cpu_healthy",
+          "observed_value": 20,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "percent",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-1"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-15",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 192,
+      "incident_last_seen_offset_seconds": 217,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 225
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 225
+        }
+      ],
+      "observations": [
+        {
+          "category": "log.application_error",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 1.0,
+          "offset_seconds": 183,
+          "provider": "opensearch_logs",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "LOG",
+          "unit": "count"
+        },
+        {
+          "category": "log.application_error",
+          "missing_reason": null,
+          "observation_token": "obs-02",
+          "observed_value": 1.0,
+          "offset_seconds": 183,
+          "provider": "opensearch_logs",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "LOG",
+          "unit": "count"
+        },
+        {
+          "category": "log.application_error",
+          "missing_reason": null,
+          "observation_token": "obs-03",
+          "observed_value": 1.0,
+          "offset_seconds": 183,
+          "provider": "opensearch_logs",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "LOG",
+          "unit": "count"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-16",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": [
+        {
+          "service_name": "order-service",
+          "category": "metric.cpu_saturation",
+          "observed_value": 95,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "percent",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-0"
+        },
+        {
+          "service_name": "notification-service",
+          "category": "metric.memory_exhaustion",
+          "observed_value": 95,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "percent",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-1"
+        },
+        {
+          "service_name": "payment-service",
+          "category": "metric.latency_degradation",
+          "observed_value": 160,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "ms",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-2"
+        },
+        {
+          "service_name": "inventory-service",
+          "category": "metric.error_rate_spike",
+          "observed_value": 0.3,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "ratio",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-3"
+        },
+        {
+          "service_name": "database",
+          "category": "metric.connection_pool_saturation",
+          "observed_value": 95,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "count",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-4"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-17",
+      "topology_key": "wide-65-node",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        }
+      ],
+      "observations": [
+        {
+          "category": "metric.cpu_saturation",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 95.0,
+          "offset_seconds": 245,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "METRIC",
+          "unit": "percent"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-18a",
+      "topology_key": "canonical",
+      "policy_variant": "ablation_symptom_only",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": [
+        {
+          "service_name": "database",
+          "category": "metric.connection_pool_saturation",
+          "observed_value": 95,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "count",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-0"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-18b",
+      "topology_key": "canonical",
+      "policy_variant": "budget_tight_variant",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": [
+        {
+          "service_name": "payment-service",
+          "category": "metric.latency_degradation",
+          "observed_value": 160,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "ms",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-0"
+        },
+        {
+          "service_name": "database",
+          "category": "metric.connection_pool_saturation",
+          "observed_value": 95,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "count",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-1"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-18c",
+      "topology_key": "wide-65-node",
+      "policy_variant": "budget_tight_variant",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": [
+        {
+          "service_name": "order-service",
+          "category": "metric.cpu_saturation",
+          "observed_value": 95,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "percent",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-0"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-19a",
+      "topology_key": "synthetic_4node_star",
+      "policy_variant": "custom_max_topology_paths_2",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": [
+        {
+          "service_name": "notification-service",
+          "category": "metric.memory_exhaustion",
+          "observed_value": 95,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "percent",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-0"
+        },
+        {
+          "service_name": "payment-service",
+          "category": "metric.error_rate_spike",
+          "observed_value": 0.3,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "ratio",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-1"
+        },
+        {
+          "service_name": "inventory-service",
+          "category": "metric.error_rate_spike",
+          "observed_value": 0.3,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "ratio",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-2"
+        }
+      ],
+      "synthetic_topology": {
+        "nodes": {
+          "order-service": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "notification-service": "10ed11a8-4faf-50f5-9903-2417c842278c",
+          "payment-service": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "inventory-service": "936fb446-a6f1-5cf9-88d2-65789b6e6eae"
+        },
+        "edges": [
+          {
+            "upstream": "order-service",
+            "downstream": "notification-service",
+            "dependency_type": "async"
+          },
+          {
+            "upstream": "order-service",
+            "downstream": "payment-service",
+            "dependency_type": "sync"
+          },
+          {
+            "upstream": "order-service",
+            "downstream": "inventory-service",
+            "dependency_type": "sync"
+          }
+        ]
+      }
+    },
+    {
+      "fixture_id": "F55-19b",
+      "topology_key": "synthetic_3node_star",
+      "policy_variant": "custom_max_topology_paths_2",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": [
+        {
+          "service_name": "order-service",
+          "category": "metric.cpu_saturation",
+          "observed_value": 95,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "percent",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-0"
+        },
+        {
+          "service_name": "payment-service",
+          "category": "metric.error_rate_spike",
+          "observed_value": 0.3,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "ratio",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-1"
+        },
+        {
+          "service_name": "inventory-service",
+          "category": "metric.error_rate_spike",
+          "observed_value": 0.3,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "ratio",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-2"
+        }
+      ],
+      "synthetic_topology": {
+        "nodes": {
+          "order-service": "fdface04-c1df-5daa-ab47-23debcebb2fd",
+          "payment-service": "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+          "inventory-service": "936fb446-a6f1-5cf9-88d2-65789b6e6eae"
+        },
+        "edges": [
+          {
+            "upstream": "order-service",
+            "downstream": "payment-service",
+            "dependency_type": "sync"
+          },
+          {
+            "upstream": "order-service",
+            "downstream": "inventory-service",
+            "dependency_type": "sync"
+          }
+        ]
+      }
+    },
+    {
+      "fixture_id": "F55-19c",
+      "topology_key": "synthetic_200node_fanout",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": [
+        {
+          "service_name": "order-service",
+          "category": "metric.cpu_saturation",
+          "observed_value": 95,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "percent",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-0"
+        }
+      ],
+      "synthetic_topology": {
+        "node_count": 200,
+        "edge_count": 199,
+        "root": {
+          "name": "order-service",
+          "service_id": "fdface04-c1df-5daa-ab47-23debcebb2fd"
+        },
+        "deterministic_leaf_namespace": "aegisops.rca.evaluation-fixture/v1",
+        "deterministic_leaf_template": "f55-19c:service:fan-svc-{001..199}"
+      }
+    },
+    {
+      "fixture_id": "F55-19d",
+      "topology_key": "synthetic_5node_level_sync",
+      "policy_variant": "custom_max_candidates_4_max_hops_2",
+      "members": [
+        "svc-m"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": [
+        {
+          "service_name": "svc-y",
+          "category": "metric.error_rate_spike",
+          "observed_value": 0.3,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "ratio",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-0"
+        },
+        {
+          "service_name": "svc-z",
+          "category": "metric.error_rate_spike",
+          "observed_value": 0.3,
+          "source": "METRIC",
+          "provider": "victoriametrics",
+          "unit": "ratio",
+          "offset_seconds": 245,
+          "missing_reason": null,
+          "redacted": false,
+          "observation_token": "unit-1"
+        }
+      ],
+      "synthetic_topology": {
+        "nodes": {
+          "svc-m": "00000000-0000-5000-8000-000000000000",
+          "svc-a": "00010000-0000-5000-8000-000000000001",
+          "svc-b": "00020000-0000-5000-8000-000000000002",
+          "svc-y": "aaaa0000-0000-5000-8000-000000000003",
+          "svc-z": "ffff0000-0000-5000-8000-000000000004"
+        },
+        "edges": [
+          {
+            "upstream": "svc-m",
+            "downstream": "svc-a",
+            "dependency_type": "sync"
+          },
+          {
+            "upstream": "svc-m",
+            "downstream": "svc-b",
+            "dependency_type": "sync"
+          },
+          {
+            "upstream": "svc-a",
+            "downstream": "svc-z",
+            "dependency_type": "sync"
+          },
+          {
+            "upstream": "svc-b",
+            "downstream": "svc-y",
+            "dependency_type": "sync"
+          }
+        ]
+      }
+    },
+    {
+      "fixture_id": "F55-20a",
+      "topology_key": "stale-canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": -4000,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        }
+      ],
+      "observations": [
+        {
+          "category": "metric.latency_degradation",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 160.0,
+          "offset_seconds": 245,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "payment-service",
+          "source": "METRIC",
+          "unit": "ms"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-20b",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "client"
+      ],
+      "blast_max_hops": 4,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": []
+    },
+    {
+      "fixture_id": "F55-20c",
+      "topology_key": "canonical",
+      "policy_variant": "tampered_direction_or_smuggled_category",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [],
+      "observations": []
+    },
+    {
+      "fixture_id": "F55-20d",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "api-gateway",
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 12,
+      "incident_last_seen_offset_seconds": 20,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": true,
+          "provider": "victoriametrics",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 25
+        }
+      ],
+      "observations": [
+        {
+          "category": "metric.cpu_saturation",
+          "missing_reason": null,
+          "observation_token": "obs-01",
+          "observed_value": 95.0,
+          "offset_seconds": 10,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "order-service",
+          "source": "METRIC",
+          "unit": "percent"
+        },
+        {
+          "category": "metric.latency_degradation",
+          "missing_reason": null,
+          "observation_token": "obs-02",
+          "observed_value": 140.0,
+          "offset_seconds": 12,
+          "provider": "victoriametrics",
+          "redacted": false,
+          "service_name": "api-gateway",
+          "source": "METRIC",
+          "unit": "ms"
+        }
+      ]
+    },
+    {
+      "fixture_id": "F55-20e",
+      "topology_key": "canonical",
+      "policy_variant": "full_topology_rca",
+      "members": [
+        "order-service"
+      ],
+      "blast_max_hops": 2,
+      "incident_started_offset_seconds": 250,
+      "incident_last_seen_offset_seconds": 265,
+      "topology_captured_offset_seconds": 0,
+      "providers": [
+        {
+          "available": true,
+          "provider": "opensearch_logs",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": 270
+        },
+        {
+          "available": true,
+          "provider": "topology",
+          "reason": null,
+          "truncated": false,
+          "watermark_offset_seconds": null
+        },
+        {
+          "available": false,
+          "provider": "victoriametrics",
+          "reason": "UNAVAILABLE",
+          "truncated": false,
+          "watermark_offset_seconds": null
+        }
+      ],
+      "observations": []
+    }
+  ]
+}
