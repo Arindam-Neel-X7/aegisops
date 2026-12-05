@@ -1,0 +1,1577 @@
+{
+  "schema_version": "task5.6-scoring-oracles/1.0",
+  "origin": "Independent preimplementation declared constants",
+  "factory_rule": "Use given recipes only to construct operational records. Expected components/scores and oracle labels never enter runtime scorer arguments.",
+  "numeric": [
+    {
+      "id": "N01",
+      "kind": "RUNTIME_RECIPE",
+      "given": {
+        "onset_delta_us": 1,
+        "members": 1,
+        "covered": 1,
+        "compatible_category": "metric.cpu_saturation",
+        "healthy_counter": false
+      },
+      "expected": {
+        "temporal": [
+          1,
+          1
+        ],
+        "graph": [
+          1,
+          1
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "100.00"
+      },
+      "description": "Full observed support"
+    },
+    {
+      "id": "N02",
+      "kind": "RUNTIME_RECIPE",
+      "given": {
+        "onset_delta_us": 0,
+        "members": 1,
+        "covered": 1,
+        "compatible_category": "metric.cpu_saturation",
+        "healthy_counter": false
+      },
+      "expected": {
+        "temporal": [
+          1,
+          2
+        ],
+        "graph": [
+          1,
+          1
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "80.00"
+      },
+      "description": "Simultaneous onset"
+    },
+    {
+      "id": "N03",
+      "kind": "RUNTIME_RECIPE",
+      "given": {
+        "onset_delta_us": -1,
+        "members": 1,
+        "covered": 1,
+        "compatible_category": "metric.cpu_saturation",
+        "healthy_counter": false
+      },
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          1,
+          1
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "60.00"
+      },
+      "description": "Later onset1us"
+    },
+    {
+      "id": "N04",
+      "kind": "RUNTIME_RECIPE",
+      "given": {
+        "onset_delta_us": 300000000,
+        "members": 1,
+        "covered": 1,
+        "compatible_category": "metric.cpu_saturation",
+        "healthy_counter": false
+      },
+      "expected": {
+        "temporal": [
+          1,
+          1
+        ],
+        "graph": [
+          1,
+          1
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "100.00"
+      },
+      "description": "Exactly300s before anchor"
+    },
+    {
+      "id": "N05",
+      "kind": "RUNTIME_RECIPE",
+      "given": {
+        "onset_delta_us": 1,
+        "members": 1,
+        "covered": 1,
+        "compatible_category": "metric.cpu_saturation",
+        "counter_category": "counter.cpu_healthy"
+      },
+      "expected": {
+        "temporal": [
+          1,
+          1
+        ],
+        "graph": [
+          1,
+          1
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          1,
+          1
+        ],
+        "score": "70.00"
+      },
+      "description": "Healthy counter applies once"
+    },
+    {
+      "id": "N06",
+      "kind": "RUNTIME_RECIPE",
+      "given": {
+        "category": "unknown_cause",
+        "candidate_is_member": true,
+        "members": 1,
+        "observations": []
+      },
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          1,
+          1
+        ],
+        "symptom": [
+          0,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "30.00",
+        "unavailable": [
+          "contradiction",
+          "symptom",
+          "temporal"
+        ]
+      },
+      "description": "Topology-only unknown; T/S/C unavailable"
+    },
+    {
+      "id": "N07",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          0,
+          1
+        ],
+        "symptom": [
+          0,
+          1
+        ],
+        "contradiction": [
+          1,
+          1
+        ],
+        "score": "0.00"
+      },
+      "description": "Negative raw total clamps to0"
+    },
+    {
+      "id": "N08",
+      "kind": "RUNTIME_RECIPE",
+      "given": {
+        "onset_delta_us": -1,
+        "members": 3,
+        "covered": 1,
+        "compatible_category": "metric.cpu_saturation"
+      },
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          1,
+          3
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "40.00"
+      },
+      "description": "One of three members covered"
+    },
+    {
+      "id": "N09",
+      "kind": "RUNTIME_RECIPE",
+      "given": {
+        "onset_delta_us": -1,
+        "members": 3,
+        "covered": 2,
+        "compatible_category": "metric.cpu_saturation"
+      },
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          2,
+          3
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "50.00"
+      },
+      "description": "Two of three covered"
+    },
+    {
+      "id": "N10",
+      "kind": "RUNTIME_RECIPE",
+      "given": {
+        "onset_delta_us": -1,
+        "members": 7,
+        "covered": 1,
+        "compatible_category": "metric.cpu_saturation"
+      },
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          1,
+          7
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "34.29"
+      },
+      "description": "Repeating rational round once"
+    },
+    {
+      "id": "N11",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          1,
+          16
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "31.88"
+      },
+      "description": "Half-even odd hundredth rounds up"
+    },
+    {
+      "id": "N12",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          3,
+          16
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "35.62"
+      },
+      "description": "Half-even even hundredth stays"
+    },
+    {
+      "id": "N13",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          7,
+          16
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "43.12"
+      },
+      "description": "Second half-even even boundary"
+    },
+    {
+      "id": "N14",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          9,
+          16
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "46.88"
+      },
+      "description": "Second half-even odd boundary"
+    },
+    {
+      "id": "N15",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          1,
+          400
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "30.08"
+      },
+      "description": "512-member-safe rational tie; primitive, no claim of full400-member admission"
+    },
+    {
+      "id": "N16",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          3,
+          400
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "30.22"
+      },
+      "description": "Second exact rational tie"
+    },
+    {
+      "id": "N17",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          1,
+          2
+        ],
+        "graph": [
+          1,
+          2
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "65.00"
+      },
+      "description": "Tie candidateA; identity ordering only"
+    },
+    {
+      "id": "N18",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          1,
+          2
+        ],
+        "graph": [
+          1,
+          2
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "65.00"
+      },
+      "description": "Tie candidateB; no ranking decision"
+    },
+    {
+      "id": "N19",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          1,
+          1
+        ],
+        "graph": [
+          1,
+          2
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "85.00"
+      },
+      "description": "Half graph coverage"
+    },
+    {
+      "id": "N20",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          1,
+          1
+        ],
+        "graph": [
+          1,
+          2
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          1,
+          1
+        ],
+        "score": "55.00"
+      },
+      "description": "Contradiction cannot improve85"
+    },
+    {
+      "id": "N21",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          0,
+          1
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "30.00",
+        "unavailable": [
+          "contradiction",
+          "graph",
+          "temporal"
+        ]
+      },
+      "description": "Frozen symptom-only ablation"
+    },
+    {
+      "id": "N22",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          1,
+          1
+        ],
+        "graph": [
+          0,
+          1
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "70.00",
+        "unavailable": [
+          "contradiction",
+          "graph"
+        ]
+      },
+      "description": "Frozen time+symptom ablation"
+    },
+    {
+      "id": "N23",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          1,
+          1
+        ],
+        "graph": [
+          1,
+          1
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "100.00",
+        "unavailable": [
+          "contradiction"
+        ]
+      },
+      "description": "Frozen no-contradiction ablation ignores counter only by disabled policy"
+    },
+    {
+      "id": "N24",
+      "kind": "RUNTIME_RECIPE",
+      "given": {
+        "policy": "with_changes",
+        "category": "bad_deployment_config",
+        "onset_delta_us": 0,
+        "members": 1,
+        "covered": 1,
+        "compatible_category": "change.deployment_config"
+      },
+      "expected": {
+        "temporal": [
+          1,
+          2
+        ],
+        "graph": [
+          1,
+          1
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "80.00"
+      },
+      "description": "Observed deployment change, zero extra bonus"
+    },
+    {
+      "id": "N25",
+      "kind": "RUNTIME_RECIPE",
+      "given": {
+        "policy": "with_changes",
+        "category": "bad_deployment_config",
+        "onset_delta_us": 0,
+        "members": 1,
+        "covered": 1,
+        "compatible_category": "change.deployment_config",
+        "counter_category": "counter.error_rate_healthy"
+      },
+      "expected": {
+        "temporal": [
+          1,
+          2
+        ],
+        "graph": [
+          1,
+          1
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          1,
+          1
+        ],
+        "score": "50.00"
+      },
+      "description": "Misleading deployment with healthy error counter"
+    },
+    {
+      "id": "N26",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          1,
+          1
+        ],
+        "graph": [
+          1,
+          1
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "100.00",
+        "unavailable": [
+          "contradiction"
+        ]
+      },
+      "description": "Missing counter provider: unavailableC, not healthy; no weight renormalization"
+    },
+    {
+      "id": "N27",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {},
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          0,
+          1
+        ],
+        "symptom": [
+          0,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "0.00",
+        "unavailable": [
+          "contradiction",
+          "graph",
+          "symptom",
+          "temporal"
+        ]
+      },
+      "description": "All unavailable components explicit zero"
+    },
+    {
+      "id": "N28",
+      "kind": "AGGREGATE_ARITHMETIC",
+      "given": {
+        "raw_graph": [
+          2,
+          6
+        ]
+      },
+      "expected": {
+        "temporal": [
+          0,
+          1
+        ],
+        "graph": [
+          1,
+          3
+        ],
+        "symptom": [
+          1,
+          1
+        ],
+        "contradiction": [
+          0,
+          1
+        ],
+        "score": "40.00"
+      },
+      "description": "Unreduced primitive input normalizes before ledger"
+    }
+  ],
+  "temporal_primitives": [
+    {
+      "id": "T01",
+      "kind": "TEMPORAL_PRIMITIVE",
+      "delta_us": 300000001,
+      "expected": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "T02",
+      "kind": "TEMPORAL_PRIMITIVE",
+      "delta_us": 300000000,
+      "expected": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "T03",
+      "kind": "TEMPORAL_PRIMITIVE",
+      "delta_us": 299999999,
+      "expected": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "T04",
+      "kind": "TEMPORAL_PRIMITIVE",
+      "delta_us": 1,
+      "expected": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "T05",
+      "kind": "TEMPORAL_PRIMITIVE",
+      "delta_us": 0,
+      "expected": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "T06",
+      "kind": "TEMPORAL_PRIMITIVE",
+      "delta_us": -1,
+      "expected": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "T07",
+      "kind": "TEMPORAL_PRIMITIVE",
+      "delta_us": -60000000,
+      "expected": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "T08",
+      "kind": "TEMPORAL_PRIMITIVE",
+      "delta_us": null,
+      "expected": [
+        0,
+        1
+      ]
+    }
+  ],
+  "graph_coverage": [
+    {
+      "id": "G01",
+      "nodes": [
+        "c",
+        "m1"
+      ],
+      "edges": [
+        [
+          "m1",
+          "c"
+        ]
+      ],
+      "candidate": "c",
+      "members": [
+        "m1"
+      ],
+      "hops": 3,
+      "covered": {
+        "m1": 1
+      },
+      "expected": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "G02",
+      "nodes": [
+        "c",
+        "m1"
+      ],
+      "edges": [
+        [
+          "c",
+          "m1"
+        ]
+      ],
+      "candidate": "c",
+      "members": [
+        "m1"
+      ],
+      "hops": 3,
+      "covered": {},
+      "expected": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "G03",
+      "nodes": [
+        "c",
+        "m1"
+      ],
+      "edges": [
+        [
+          "m1",
+          "c"
+        ]
+      ],
+      "candidate": "c",
+      "members": [
+        "c",
+        "m1"
+      ],
+      "hops": 0,
+      "covered": {
+        "c": 0
+      },
+      "expected": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "G04",
+      "nodes": [
+        "c",
+        "a",
+        "b",
+        "m1"
+      ],
+      "edges": [
+        [
+          "a",
+          "c"
+        ],
+        [
+          "b",
+          "c"
+        ],
+        [
+          "m1",
+          "a"
+        ],
+        [
+          "m1",
+          "b"
+        ]
+      ],
+      "candidate": "c",
+      "members": [
+        "m1"
+      ],
+      "hops": 3,
+      "covered": {
+        "m1": 2
+      },
+      "expected": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "G05",
+      "nodes": [
+        "c",
+        "a",
+        "m1"
+      ],
+      "edges": [
+        [
+          "a",
+          "c"
+        ],
+        [
+          "c",
+          "a"
+        ],
+        [
+          "m1",
+          "a"
+        ]
+      ],
+      "candidate": "c",
+      "members": [
+        "m1"
+      ],
+      "hops": 3,
+      "covered": {
+        "m1": 2
+      },
+      "expected": [
+        1,
+        1
+      ]
+    },
+    {
+      "id": "G06",
+      "nodes": [
+        "c",
+        "a",
+        "b",
+        "m1",
+        "m2"
+      ],
+      "edges": [
+        [
+          "a",
+          "c"
+        ],
+        [
+          "b",
+          "a"
+        ],
+        [
+          "m1",
+          "b"
+        ],
+        [
+          "m2",
+          "m1"
+        ]
+      ],
+      "candidate": "c",
+      "members": [
+        "m1",
+        "m2"
+      ],
+      "hops": 3,
+      "covered": {
+        "m1": 3
+      },
+      "expected": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "G07",
+      "nodes": [
+        "c",
+        "m1"
+      ],
+      "edges": [
+        [
+          "m1",
+          "c"
+        ]
+      ],
+      "candidate": "c",
+      "members": [
+        "m1",
+        "ghost"
+      ],
+      "hops": 3,
+      "covered": {},
+      "missing": [
+        "ghost"
+      ],
+      "unavailable": "MEMBER_ABSENT",
+      "expected": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "G08",
+      "nodes": [
+        "c",
+        "external",
+        "m1"
+      ],
+      "external": [
+        "external"
+      ],
+      "edges": [
+        [
+          "external",
+          "c"
+        ],
+        [
+          "m1",
+          "external"
+        ]
+      ],
+      "candidate": "c",
+      "members": [
+        "m1"
+      ],
+      "hops": 3,
+      "covered": {},
+      "expected": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "G09",
+      "nodes": [
+        "c",
+        "m1",
+        "m2"
+      ],
+      "edges": [
+        [
+          "m1",
+          "c"
+        ]
+      ],
+      "candidate": "c",
+      "members": [
+        "m1",
+        "m2"
+      ],
+      "hops": 3,
+      "covered": {
+        "m1": 1
+      },
+      "expected": [
+        1,
+        2
+      ]
+    },
+    {
+      "id": "G10",
+      "nodes": [
+        "c",
+        "m1"
+      ],
+      "edges": [
+        [
+          "m1",
+          "c"
+        ]
+      ],
+      "candidate": "c",
+      "members": [
+        "m1"
+      ],
+      "hops": 3,
+      "topology_available": false,
+      "covered": {},
+      "unavailable": "TOPOLOGY_UNAVAILABLE",
+      "expected": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "G11",
+      "nodes": [
+        "c",
+        "a",
+        "m1"
+      ],
+      "edges": [
+        [
+          "a",
+          "c"
+        ],
+        [
+          "m1",
+          "a"
+        ]
+      ],
+      "candidate": "c",
+      "members": [
+        "m1"
+      ],
+      "hops": 1,
+      "covered": {},
+      "expected": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "G12",
+      "nodes": [
+        "c"
+      ],
+      "edges": [],
+      "candidate": "c",
+      "members": [
+        "c"
+      ],
+      "hops": 0,
+      "covered": {
+        "c": 0
+      },
+      "expected": [
+        1,
+        1
+      ]
+    }
+  ],
+  "availability": [
+    {
+      "id": "A01",
+      "given": "CPU metric support, all relevant providers complete, no healthy assertion",
+      "expected_available": [
+        "contradiction",
+        "graph",
+        "symptom",
+        "temporal"
+      ],
+      "expected_unavailable": [],
+      "C": [
+        0,
+        1
+      ]
+    },
+    {
+      "id": "A02",
+      "given": "CPU candidate supported by resource-exhaustion log; VM unavailable, logs/topology complete",
+      "expected_available": [
+        "graph",
+        "symptom",
+        "temporal"
+      ],
+      "expected_unavailable": [
+        "contradiction"
+      ],
+      "C": [
+        0,
+        1
+      ],
+      "note": "Log may also generate memory/connection candidates; target CPU is checked within the complete bound generation"
+    },
+    {
+      "id": "A03",
+      "given": "Unknown-cause member, no observations, all providers complete and graph fresh",
+      "expected_available": [
+        "graph"
+      ],
+      "expected_unavailable": [
+        "contradiction",
+        "symptom",
+        "temporal"
+      ]
+    },
+    {
+      "id": "A04",
+      "given": "Observed CPU support; valid admitted stale/unavailable topology; other providers complete",
+      "expected_available": [
+        "contradiction",
+        "symptom",
+        "temporal"
+      ],
+      "expected_unavailable": [
+        "graph"
+      ]
+    },
+    {
+      "id": "A05",
+      "given": "Existing symptom-only policy with compatible observed member symptom",
+      "expected_available": [
+        "symptom"
+      ],
+      "expected_unavailable": [
+        "contradiction",
+        "graph",
+        "temporal"
+      ]
+    },
+    {
+      "id": "A06",
+      "given": "CPU candidate has log support, VM available but truncated without retained healthy assertion; full fresh pinned graph",
+      "expected_available": [
+        "graph",
+        "symptom",
+        "temporal"
+      ],
+      "expected_unavailable": [
+        "contradiction"
+      ]
+    }
+  ],
+  "negative_contracts": [
+    {
+      "id": "X01",
+      "mutation": "wrong tenant",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X02",
+      "mutation": "wrong environment",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X03",
+      "mutation": "stale context fingerprint",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X04",
+      "mutation": "generation fingerprint mismatch",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X05",
+      "mutation": "unsupported policy/version or changed weights",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X06",
+      "mutation": "bool unit fraction numerator",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X07",
+      "mutation": "NaN observed value",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X08",
+      "mutation": "Infinity observed value",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X09",
+      "mutation": "zero denominator",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X10",
+      "mutation": "wrong metric unit",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X11",
+      "mutation": "provider/category smuggling",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X12",
+      "mutation": "duplicate evidence_id",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X13",
+      "mutation": "same physical record conflicting value/time/category",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X14",
+      "mutation": "dangling support ID",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X15",
+      "mutation": "foreign-service support reference",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X16",
+      "mutation": "extra confidence/calibrated/root_cause field",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X17",
+      "mutation": "JSON duplicate key",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X18",
+      "mutation": "forged model_construct nested value",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X19",
+      "mutation": "scoring bytes above selected4MiB cap",
+      "expected_stage": "SCORING",
+      "expected_code": "LIMIT_EXCEEDED",
+      "no_partial_result": true
+    },
+    {
+      "id": "X20",
+      "mutation": "ledger cap silently drops IDs",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X21",
+      "mutation": "missing component row",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X22",
+      "mutation": "noncanonical/negative-zero numeric wire",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X23",
+      "mutation": "full-context support older than lookback300s",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X24",
+      "mutation": "disabled-provider deployment smuggling",
+      "expected_stage": "SCORING",
+      "expected_code": "INVALID_HANDOFF",
+      "no_partial_result": true
+    },
+    {
+      "id": "X25",
+      "mutation": "unexpected pure processing exception; no exception payload retained",
+      "expected_stage": "SCORING",
+      "expected_code": "SCORING_FAILURE",
+      "no_partial_result": true
+    }
+  ],
+  "metamorphic": [
+    {
+      "id": "M01",
+      "transformation": "Permute nodes, edges, members, evidence and candidate input ordering within contract canonicalization",
+      "invariant": "Exact canonical bytes and scoring_fingerprint identical under same pins"
+    },
+    {
+      "id": "M02",
+      "transformation": "Replay identical immutable input; delivery offset/attempt lives outside scoring inputs",
+      "invariant": "Exact canonical bytes identical"
+    },
+    {
+      "id": "M03",
+      "transformation": "Append valid correlated support copies with new IDs/source record IDs, same category/service/time/value; regenerate bound candidate result",
+      "invariant": "All component fractions and total unchanged; ledger IDs and fingerprints may change"
+    },
+    {
+      "id": "M04",
+      "transformation": "Increase aggregated log count without changing category/onset or source semantics",
+      "invariant": "S and C and total unchanged; do not compare provenance hashes if observation changed"
+    },
+    {
+      "id": "M05",
+      "transformation": "Add compatible categories/providers after S already1 with unchanged earliest onset",
+      "invariant": "S remains1, no extra weighted contribution"
+    },
+    {
+      "id": "M06",
+      "transformation": "Add valid contradiction with T,G,S fixed",
+      "invariant": "Score never increases; first contradiction applies30 penalty before clamp"
+    },
+    {
+      "id": "M07",
+      "transformation": "Add further contradiction once C1",
+      "invariant": "C remains1; total unchanged with other components fixed"
+    },
+    {
+      "id": "M08",
+      "transformation": "Add later support timestamps only",
+      "invariant": "Earliest observed onset and T unchanged"
+    },
+    {
+      "id": "M09",
+      "transformation": "Add earlier genuinely new support timestamp",
+      "invariant": "T recomputed under frozen300s rule; no claim this is a replay"
+    },
+    {
+      "id": "M10",
+      "transformation": "Permute/create alternative paths or parallel dependency types preserving reachability",
+      "invariant": "G counts unique covered members, not path multiplicity"
+    },
+    {
+      "id": "M11",
+      "transformation": "Use Decimal precision2, ROUND_UP, traps Inexact/Rounded and tiny exponent limits",
+      "invariant": "Exact component/score bytes and caller context flags unchanged"
+    },
+    {
+      "id": "M12",
+      "transformation": "Run baseline versus existing change-aware variant with real deployment records",
+      "invariant": "Only enabled evidence participates, zero deployment bonus in both; policy fingerprints differ"
+    },
+    {
+      "id": "M13",
+      "transformation": "Apply existing ablations",
+      "invariant": "Disabled components zero/unavailable and never reweighted"
+    },
+    {
+      "id": "M14",
+      "transformation": "Add an unavailable provider while preserving verified support",
+      "invariant": "Positive observed S stays1, absent counter stays explicit missing and cannot become known healthy"
+    },
+    {
+      "id": "M15",
+      "transformation": "Drop displayed candidate paths only while retaining identical full pinned topology",
+      "invariant": "G derived from full topology unchanged; inherited truncation flags remain"
+    },
+    {
+      "id": "M16",
+      "transformation": "Change graph/context/execution pin without recomputing the bound input/result",
+      "invariant": "Typed invalid handoff, never reuse stale scores"
+    }
+  ],
+  "arithmetic_rule": "40*T+30*G+30*S-30*C; clamp[0,100]; exact rational half-even2dp",
+  "runtime_recipe_expansion": "Use candidate C, UUIDv5 aliases under aegisops.rca.scoring.a1/v1, anchor2026-01-01T00:05:00Z; CPU support95percent, CPU healthy10percent, change support1count, error healthy0.001ratio; each covered member Mi has edge Mi->C, others disconnected. Onset delta is anchor minus support.start_at. Produce valid context and candidate generation bindings independently before calling scorer. Unknown self-member recipe uses no observations. No expected field may be passed to input factory.",
+  "stages_not_executed": [
+    "C1",
+    "E1",
+    "S1",
+    "T1",
+    "V1",
+    "R1",
+    "G1"
+  ]
+}
