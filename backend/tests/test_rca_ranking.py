@@ -599,9 +599,25 @@ def test_pinned_portable_oracles_method_and_stage_boundary():
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             assert not {alias.name.split(".")[0] for alias in node.names} & forbidden
-    guard = (Path(__file__).parent / "test_rca_fixtures.py").read_text()
-    assert '        "ranking.py",' not in guard
-    assert '        "explanation.py",' in guard and '        "engine.py",' in guard
+    guard_tree = ast.parse(
+        (Path(__file__).parent / "test_rca_fixtures.py").read_text(encoding="utf-8")
+    )
+    guard_function = next(
+        node
+        for node in guard_tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name
+        == "test_f1_independent_pre_algorithm_oracles_and_no_algorithm_generation"
+    )
+    guard_loops = [
+        node
+        for node in ast.walk(guard_function)
+        if isinstance(node, ast.For)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "future_module"
+    ]
+    assert len(guard_loops) == 1
+    assert ast.literal_eval(guard_loops[0].iter) == ("engine.py",)
 
 
 @pytest.mark.parametrize("field", ["direct_support_ids", "contradictory_evidence_ids"])
