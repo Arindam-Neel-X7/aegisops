@@ -9,6 +9,15 @@ from .incident import (
 )
 from .membership import Membership
 from .plan import Plan
+from .rca import (
+    RCAAnalysisRecord,
+    RCAAnalysisResultRecord,
+    RCAAnalysisSupersessionRecord,
+    RCAContextSnapshotRecord,
+    RCAIncidentTargetRecord,
+    RCARequestRecord,
+    RCARunAttemptRecord,
+)
 from .session import Session
 from .tenant import Tenant
 from .user import User
@@ -23,6 +32,13 @@ __all__ = [
     "IncidentTimelineEventRecord",
     "Membership",
     "Plan",
+    "RCAAnalysisRecord",
+    "RCAAnalysisResultRecord",
+    "RCAAnalysisSupersessionRecord",
+    "RCAContextSnapshotRecord",
+    "RCAIncidentTargetRecord",
+    "RCARequestRecord",
+    "RCARunAttemptRecord",
     "Session",
     "Tenant",
     "User",

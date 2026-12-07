@@ -227,7 +227,7 @@ SIX_TABLES: tuple[str, ...] = (
 )
 FIVE_INCIDENT_TABLES: tuple[str, ...] = SIX_TABLES[:5]
 ANOMALY_PRODUCER_VERSION = "phase4-anomaly-publisher/1.0"
-EXPECTED_ALEMBIC_HEAD = "20261127_0003"
+EXPECTED_ALEMBIC_HEAD = "20261207_0004"
 PINNED_CODE_REVISION = "35123834005cc2a4d722340f3b2d4bf2a5a97944"
 TRACKED_CORRELATION_SOURCES: tuple[str, ...] = (
     "backend/app/correlation/__init__.py",
@@ -506,7 +506,7 @@ async def _truncate_incident_tables(conn: asyncpg.Connection) -> None:
         "incident_timeline_events, "
         "incident_correlation_evidence, "
         "incident_signal_links, "
-        "incidents"
+        "incidents CASCADE"
     )
 
 

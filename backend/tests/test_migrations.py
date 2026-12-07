@@ -6,13 +6,26 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 
 
-def test_incident_publication_dispatch_migration_is_the_single_alembic_head() -> None:
+def test_rca_persistence_migration_is_the_single_alembic_head() -> None:
     backend_root = Path(__file__).resolve().parents[1]
     config = Config(str(backend_root / "alembic.ini"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["20261127_0003"]
+    assert scripts.get_heads() == ["20261207_0004"]
     assert len(scripts.get_heads()) == 1
+
+
+def test_rca_persistence_migration_chains_from_incident_publication_dispatch() -> None:
+    backend_root = Path(__file__).resolve().parents[1]
+    config = Config(str(backend_root / "alembic.ini"))
+    scripts = ScriptDirectory.from_config(config)
+
+    revision = scripts.get_revision("20261207_0004")
+    assert revision is not None
+    assert revision.down_revision == "20261127_0003"
+    assert revision.dependencies is None or len(revision.dependencies) == 0
+    assert callable(revision.module.upgrade)
+    assert callable(revision.module.downgrade)
 
 
 def test_incident_publication_dispatch_migration_chains_from_incident_persistence() -> (

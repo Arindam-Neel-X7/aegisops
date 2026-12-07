@@ -158,7 +158,7 @@ SIX_TABLES: tuple[str, ...] = (
 )
 FIVE_INCIDENT_TABLES: tuple[str, ...] = SIX_TABLES[:5]
 ANOMALY_PRODUCER_VERSION = "phase4-anomaly-publisher/1.0"
-EXPECTED_ALEMBIC_HEAD = "20261127_0003"
+EXPECTED_ALEMBIC_HEAD = "20261207_0004"
 
 
 def _utc(iso: str) -> datetime:
@@ -363,7 +363,7 @@ async def _truncate_incident_tables(conn: asyncpg.Connection) -> None:
         "incident_timeline_events, "
         "incident_correlation_evidence, "
         "incident_signal_links, "
-        "incidents"
+        "incidents CASCADE"
     )
 
 
