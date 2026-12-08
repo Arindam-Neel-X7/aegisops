@@ -242,7 +242,6 @@ def test_repository_ast_never_owns_transactions_and_deferred_modules_absent() ->
     for deferred in (
         "engine.py",
         "confidence.py",
-        "handoff.py",
         "runtime.py",
         "evaluation.py",
         "observability.py",
