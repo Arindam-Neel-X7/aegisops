@@ -166,7 +166,9 @@ class InvocationLock:
         self.handle = handle
         try:
             if os.name == "nt":
-                import msvcrt
+                import importlib
+
+                msvcrt = importlib.import_module("msvcrt")
 
                 handle.seek(0, 2)
                 if handle.tell() == 0:

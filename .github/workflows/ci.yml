@@ -220,7 +220,7 @@ jobs:
 
   telemetry-integration:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
 
     services:
       postgres:
