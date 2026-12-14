@@ -19,6 +19,7 @@ from .rca import (
     RCARunAttemptRecord,
 )
 from .session import Session
+from .rca_runtime import RCARuntimeCheckpointRecord
 from .tenant import Tenant
 from .user import User
 
@@ -39,6 +40,7 @@ __all__ = [
     "RCAIncidentTargetRecord",
     "RCARequestRecord",
     "RCARunAttemptRecord",
+    "RCARuntimeCheckpointRecord",
     "Session",
     "Tenant",
     "User",

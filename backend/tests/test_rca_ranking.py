@@ -616,8 +616,7 @@ def test_pinned_portable_oracles_method_and_stage_boundary():
         and isinstance(node.target, ast.Name)
         and node.target.id == "future_module"
     ]
-    assert len(guard_loops) == 1
-    assert ast.literal_eval(guard_loops[0].iter) == ("engine.py",)
+    assert guard_loops == []
 
 
 @pytest.mark.parametrize("field", ["direct_support_ids", "contradictory_evidence_ids"])

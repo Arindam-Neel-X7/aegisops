@@ -158,7 +158,7 @@ SIX_TABLES: tuple[str, ...] = (
 )
 FIVE_INCIDENT_TABLES: tuple[str, ...] = SIX_TABLES[:5]
 ANOMALY_PRODUCER_VERSION = "phase4-anomaly-publisher/1.0"
-EXPECTED_ALEMBIC_HEAD = "20261207_0004"
+EXPECTED_ALEMBIC_HEAD = "20261210_0005"
 
 
 def _utc(iso: str) -> datetime:
@@ -1532,6 +1532,49 @@ async def test_v1_02_ac1_ac4_fix01_and_ac2_fix02_replay_restart(
 # ============================================================================
 
 
+async def _wait_for_fixture_retry_due(
+    conn: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    incident_id: UUID,
+    expected_next_retry_at: datetime,
+    timeout_seconds: float = 65.0,
+) -> dict[str, Any]:
+    """Read the real server clock; never advance or rewrite retry bookkeeping."""
+    started = time.monotonic()
+    deadline = started + timeout_seconds
+    polls = 0
+    while True:
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, "PostgreSQL retry eligibility wait exceeded its deadline"
+        row = await conn.fetchrow(
+            "SELECT clock_timestamp() AS server_now, next_retry_at, "
+            "dispatch_state, attempt_count FROM incident_publication_dispatches "
+            "WHERE tenant_id = $1 AND incident_id = $2 AND revision = 1",
+            tenant_id,
+            incident_id,
+            timeout=remaining,
+        )
+        polls += 1
+        assert row is not None
+        assert row["dispatch_state"] == DispatchState.RETRY_SCHEDULED.value
+        assert int(row["attempt_count"]) == 1
+        assert row["next_retry_at"] == expected_next_retry_at
+        if row["server_now"] >= row["next_retry_at"]:
+            assert time.monotonic() < deadline, "Retry wait returned after its deadline"
+            return {
+                "tenant_id": str(tenant_id),
+                "incident_id": str(incident_id),
+                "revision": 1,
+                "server_now": row["server_now"].isoformat(),
+                "next_retry_at": row["next_retry_at"].isoformat(),
+                "polls": polls,
+                "elapsed_seconds": time.monotonic() - started,
+                "timeout_seconds": timeout_seconds,
+            }
+        await asyncio.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+
+
 async def test_v1_03_ac3_fix04_controlled_publication_failure_and_recovery(
     v1_env: _V1LiveEnvironment,
 ) -> None:
@@ -1583,6 +1626,10 @@ async def test_v1_03_ac3_fix04_controlled_publication_failure_and_recovery(
             run_end_logical_time="2026-11-27T00:01:05Z",
         )
 
+        # Keep the whole failed invocation inside the first retry's quiet window.
+        failed_run_seconds = 30
+        retry_backoff_ms = 60_000
+        assert failed_run_seconds * 1000 < retry_backoff_ms
         # Attempt 1: Controlled publication failure (unstarted real KafkaTelemetryProducer)
         failing_dispatch = IncidentDispatchService(
             session_factory=v1_env.runtime_session_factory,
@@ -1592,8 +1639,8 @@ async def test_v1_03_ac3_fix04_controlled_publication_failure_and_recovery(
             config=DispatchConfig(
                 worker_id=f"v1-fix04-attempt1-{v1_env.token}",
                 max_dispatch_attempts=3,
-                retry_backoff_initial_ms=200,
-                retry_backoff_max_ms=1000,
+                retry_backoff_initial_ms=retry_backoff_ms,
+                retry_backoff_max_ms=retry_backoff_ms,
                 claim_lease_seconds=10,
                 publish_timeout_seconds=5.0,
                 lease_settlement_margin_seconds=2.0,
@@ -1608,7 +1655,7 @@ async def test_v1_03_ac3_fix04_controlled_publication_failure_and_recovery(
             expected_topology=_expected_canonical_topology_ref(),
             config=CorrelationRuntimeConfig(
                 consumer_group_id=gid,
-                max_run_duration_seconds=60,
+                max_run_duration_seconds=failed_run_seconds,
                 poll_timeout_ms=250,
                 shutdown_grace_seconds=5.0,
             ),
@@ -1646,14 +1693,17 @@ async def test_v1_03_ac3_fix04_controlled_publication_failure_and_recovery(
             admin_conn, FIVE_INCIDENT_TABLES
         )
         drow_fail = await admin_conn.fetchrow(
-            "SELECT * FROM incident_publication_dispatches WHERE tenant_id = $1 AND revision = 1",
+            "SELECT *, clock_timestamp() AS server_now FROM incident_publication_dispatches "
+            "WHERE tenant_id = $1 AND incident_id = $2 AND revision = 1",
             TENANT_A,
+            fail_outcome.incident_id,
         )
         assert drow_fail is not None
         assert drow_fail["dispatch_state"] == DispatchState.RETRY_SCHEDULED.value
         assert int(drow_fail["attempt_count"]) == 1
         assert drow_fail["broker_offset"] is None
         assert drow_fail["next_retry_at"] is not None
+        assert drow_fail["server_now"] < drow_fail["next_retry_at"]
 
         # Verify 0 records sent to aegis.incidents and input offset NOT committed
         _, _, inc_end_after_fail = await _fetch_topic_offsets(
@@ -1668,8 +1718,13 @@ async def test_v1_03_ac3_fix04_controlled_publication_failure_and_recovery(
         )
         assert committed_after_fail == startup_pos
 
-        # Wait past bounded retry_backoff_initial_ms (200ms) for recovery eligibility
-        await asyncio.sleep(0.5)
+        # Eligibility is authoritative PostgreSQL time, not a guessed client sleep.
+        retry_wait = await _wait_for_fixture_retry_due(
+            admin_conn,
+            tenant_id=TENANT_A,
+            incident_id=fail_outcome.incident_id,
+            expected_next_retry_at=drow_fail["next_retry_at"],
+        )
 
         # Attempt 2: Bounded recovery with real started KafkaTelemetryProducer
         await live_producer.start()
@@ -1679,8 +1734,8 @@ async def test_v1_03_ac3_fix04_controlled_publication_failure_and_recovery(
             config=DispatchConfig(
                 worker_id=f"v1-fix04-attempt2-{v1_env.token}",
                 max_dispatch_attempts=3,
-                retry_backoff_initial_ms=200,
-                retry_backoff_max_ms=1000,
+                retry_backoff_initial_ms=retry_backoff_ms,
+                retry_backoff_max_ms=retry_backoff_ms,
                 claim_lease_seconds=15,
                 publish_timeout_seconds=10.0,
                 lease_settlement_margin_seconds=2.0,
@@ -1763,6 +1818,12 @@ async def test_v1_03_ac3_fix04_controlled_publication_failure_and_recovery(
         )
 
         v1_env.evidence["gates"]["ac3_fix04_failure_and_recovery"] = {
+            "retry_window": {
+                "failed_run_seconds": failed_run_seconds,
+                "retry_backoff_ms": retry_backoff_ms,
+                "server_now_after_failure": drow_fail["server_now"].isoformat(),
+                "wait": retry_wait,
+            },
             "injected_fault": "INJECTED_FAULT_FIX04_UNSTARTED_REAL_PRODUCER",
             "consumer_group_id": gid,
             "anomaly_broker_ack": anom_acks[0],

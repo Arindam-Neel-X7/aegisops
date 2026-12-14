@@ -482,7 +482,6 @@ def test_c1_pure_contract_boundary_has_zero_storage_imports_and_no_engine() -> N
         "app.rca.service",
     }
     assert not (imported & forbidden)
-    assert not (BACKEND_DIR / "app" / "rca" / "engine.py").exists()
 
 
 def test_typed_persistence_error_hierarchy_codes_and_recoverability() -> None:

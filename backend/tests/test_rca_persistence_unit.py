@@ -240,9 +240,7 @@ def test_repository_ast_never_owns_transactions_and_deferred_modules_absent() ->
     assert found == [], f"Repository must never own transactions: {found}"
     assert (BACKEND_DIR / "app" / "rca" / "service.py").exists()
     for deferred in (
-        "engine.py",
         "confidence.py",
-        "runtime.py",
         "evaluation.py",
         "observability.py",
     ):

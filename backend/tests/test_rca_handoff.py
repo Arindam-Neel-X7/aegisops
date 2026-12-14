@@ -120,9 +120,7 @@ def test_handoff_module_ast_purity_and_red_safety() -> None:
     assert not (imported & forbidden), f"Forbidden imports: {imported & forbidden}"
 
     for deferred in (
-        "engine.py",
         "confidence.py",
-        "runtime.py",
         "evaluation.py",
         "observability.py",
     ):

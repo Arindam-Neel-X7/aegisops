@@ -227,7 +227,7 @@ SIX_TABLES: tuple[str, ...] = (
 )
 FIVE_INCIDENT_TABLES: tuple[str, ...] = SIX_TABLES[:5]
 ANOMALY_PRODUCER_VERSION = "phase4-anomaly-publisher/1.0"
-EXPECTED_ALEMBIC_HEAD = "20261207_0004"
+EXPECTED_ALEMBIC_HEAD = "20261210_0005"
 PINNED_CODE_REVISION = "35123834005cc2a4d722340f3b2d4bf2a5a97944"
 TRACKED_CORRELATION_SOURCES: tuple[str, ...] = (
     "backend/app/correlation/__init__.py",
@@ -2266,6 +2266,49 @@ async def test_obs_v1_01_healthy_vs_disabled_vs_failing_sinks_and_reproducibilit
 # ============================================================================
 
 
+async def _wait_for_fixture_retry_due(
+    conn: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    incident_id: UUID,
+    expected_next_retry_at: datetime,
+    timeout_seconds: float = 65.0,
+) -> dict[str, Any]:
+    """Read the real server clock; never advance or rewrite retry bookkeeping."""
+    started = time.monotonic()
+    deadline = started + timeout_seconds
+    polls = 0
+    while True:
+        remaining = deadline - time.monotonic()
+        assert remaining > 0, "PostgreSQL retry eligibility wait exceeded its deadline"
+        row = await conn.fetchrow(
+            "SELECT clock_timestamp() AS server_now, next_retry_at, "
+            "dispatch_state, attempt_count FROM incident_publication_dispatches "
+            "WHERE tenant_id = $1 AND incident_id = $2 AND revision = 1",
+            tenant_id,
+            incident_id,
+            timeout=remaining,
+        )
+        polls += 1
+        assert row is not None
+        assert row["dispatch_state"] == DispatchState.RETRY_SCHEDULED.value
+        assert int(row["attempt_count"]) == 1
+        assert row["next_retry_at"] == expected_next_retry_at
+        if row["server_now"] >= row["next_retry_at"]:
+            assert time.monotonic() < deadline, "Retry wait returned after its deadline"
+            return {
+                "tenant_id": str(tenant_id),
+                "incident_id": str(incident_id),
+                "revision": 1,
+                "server_now": row["server_now"].isoformat(),
+                "next_retry_at": row["next_retry_at"].isoformat(),
+                "polls": polls,
+                "elapsed_seconds": time.monotonic() - started,
+                "timeout_seconds": timeout_seconds,
+            }
+        await asyncio.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
+
+
 async def test_obs_v1_02_replay_retry_cw06_and_unsendable_live_cardinalities(
     obs_v1_env: _ObsV1LiveEnv,
     monkeypatch: pytest.MonkeyPatch,
@@ -2500,6 +2543,9 @@ async def test_obs_v1_02_replay_retry_cw06_and_unsendable_live_cardinalities(
         )
         col_fix03 = CorrelationObservabilityCollector(sync_sink=None)
         try:
+            failed_run_seconds = 30
+            retry_backoff_ms = 60_000
+            assert failed_run_seconds * 1000 < retry_backoff_ms
             failing_dispatch = IncidentDispatchService(
                 session_factory=obs_v1_env.runtime_session_factory,
                 publisher=IncidentPublisher(
@@ -2508,8 +2554,8 @@ async def test_obs_v1_02_replay_retry_cw06_and_unsendable_live_cardinalities(
                 config=DispatchConfig(
                     worker_id=f"v1-obs-f3-fail-{obs_v1_env.token}",
                     max_dispatch_attempts=3,
-                    retry_backoff_initial_ms=200,
-                    retry_backoff_max_ms=1000,
+                    retry_backoff_initial_ms=retry_backoff_ms,
+                    retry_backoff_max_ms=retry_backoff_ms,
                     claim_lease_seconds=10,
                     publish_timeout_seconds=2.0,
                     lease_settlement_margin_seconds=2.0,
@@ -2524,7 +2570,7 @@ async def test_obs_v1_02_replay_retry_cw06_and_unsendable_live_cardinalities(
                 expected_topology=_expected_canonical_topology_ref(),
                 config=CorrelationRuntimeConfig(
                     consumer_group_id=gid_f3,
-                    max_run_duration_seconds=60,
+                    max_run_duration_seconds=failed_run_seconds,
                     poll_timeout_ms=250,
                     shutdown_grace_seconds=2.0,
                 ),
@@ -2541,10 +2587,29 @@ async def test_obs_v1_02_replay_retry_cw06_and_unsendable_live_cardinalities(
                 run_f3_fail.dispatch_outcomes[0].status
                 is DispatchOutcomeStatus.COMMITTED_PENDING_PUBLICATION
             )
+            assert sum(o.sends_attempted for o in run_f3_fail.dispatch_outcomes) == 1
+            failed_dispatch = run_f3_fail.dispatch_outcomes[0]
+            retry_row = await admin_conn.fetchrow(
+                "SELECT clock_timestamp() AS server_now, next_retry_at, "
+                "dispatch_state, attempt_count FROM incident_publication_dispatches "
+                "WHERE tenant_id = $1 AND incident_id = $2 AND revision = 1",
+                TENANT_A,
+                failed_dispatch.incident_id,
+            )
+            assert retry_row is not None
+            assert retry_row["dispatch_state"] == DispatchState.RETRY_SCHEDULED.value
+            assert int(retry_row["attempt_count"]) == 1
+            assert retry_row["next_retry_at"] is not None
+            assert retry_row["server_now"] < retry_row["next_retry_at"]
             five_hashes_f3 = await _measure_table_hashes(
                 admin_conn, FIVE_INCIDENT_TABLES
             )
-            await asyncio.sleep(0.4)
+            retry_wait = await _wait_for_fixture_retry_due(
+                admin_conn,
+                tenant_id=TENANT_A,
+                incident_id=failed_dispatch.incident_id,
+                expected_next_retry_at=retry_row["next_retry_at"],
+            )
 
             recover_dispatch = IncidentDispatchService(
                 session_factory=obs_v1_env.runtime_session_factory,
@@ -2552,8 +2617,8 @@ async def test_obs_v1_02_replay_retry_cw06_and_unsendable_live_cardinalities(
                 config=DispatchConfig(
                     worker_id=f"v1-obs-f3-rec-{obs_v1_env.token}",
                     max_dispatch_attempts=3,
-                    retry_backoff_initial_ms=200,
-                    retry_backoff_max_ms=1000,
+                    retry_backoff_initial_ms=retry_backoff_ms,
+                    retry_backoff_max_ms=retry_backoff_ms,
                     claim_lease_seconds=10,
                     publish_timeout_seconds=2.0,
                     lease_settlement_margin_seconds=2.0,
@@ -2998,6 +3063,12 @@ async def test_obs_v1_02_replay_retry_cw06_and_unsendable_live_cardinalities(
             await col_fix05b.aclose(timeout_seconds=1.0)
 
         obs_v1_env.evidence["fixtures"]["obs_fix_02_03_04_05"] = {
+            "retry_window": {
+                "failed_run_seconds": failed_run_seconds,
+                "retry_backoff_ms": retry_backoff_ms,
+                "server_now_after_failure": retry_row["server_now"].isoformat(),
+                "wait": retry_wait,
+            },
             "obs_fix_02_replay_ops": 9,
             "obs_fix_03_retry_ops": 8,
             "obs_fix_03_publication_failure_then_recovery": True,

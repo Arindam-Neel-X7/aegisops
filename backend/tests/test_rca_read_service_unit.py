@@ -244,9 +244,7 @@ def test_read_repository_and_service_ast_purity_and_red_safety() -> None:
     # 5. Remaining deferred modules stay absent (handoff.py delivered in Task 5.10-H1)
     rca_dir = BACKEND_DIR / "app" / "rca"
     for deferred in (
-        "engine.py",
         "confidence.py",
-        "runtime.py",
         "evaluation.py",
         "observability.py",
     ):

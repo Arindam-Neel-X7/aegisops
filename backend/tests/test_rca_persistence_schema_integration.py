@@ -87,7 +87,7 @@ from app.rca.serialization import serialize_rca_contract
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(scope="module")]
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-EXPECTED_ALEMBIC_HEAD = "20261207_0004"
+EXPECTED_ALEMBIC_HEAD = "20261210_0005"
 PREVIOUS_ALEMBIC_HEAD = "20261127_0003"
 MAX_UINT64 = 18_446_744_073_709_551_615
 
@@ -1044,9 +1044,16 @@ def _build_valid_rca_contracts(
 
 
 async def _truncate_rca_tables(admin_conn: asyncpg.Connection) -> None:
+    child = (
+        "rca_runtime_checkpoints, "
+        if await admin_conn.fetchval(
+            "SELECT to_regclass('public.rca_runtime_checkpoints')"
+        )
+        is not None
+        else ""
+    )
     await admin_conn.execute(
-        "TRUNCATE TABLE "
-        "rca_run_attempts, "
+        "TRUNCATE TABLE " + child + "rca_run_attempts, "
         "rca_analysis_supersessions, "
         "rca_analysis_results, "
         "rca_requests, "

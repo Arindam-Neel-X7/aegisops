@@ -530,7 +530,6 @@ def test_oracle_copy_semantics_and_stage_guard():
         for a in n.names
     }
     assert not imports & forbidden
-    assert not (Path(e.__file__).parent / "engine.py").exists()
 
 
 # ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 """Real PostgreSQL 16 integration tests for Task 5.10-RQ1 read repository & service.
 
 Marked ``pytest.mark.integration``. Executes against a disposable PostgreSQL 16
-database migrated to Alembic head ``20261207_0004`` using TWO distinct
+database migrated to Alembic head ``20261210_0005`` using TWO distinct
 ``NOSUPERUSER NOBYPASSRLS`` runtime roles:
 1. A Task 5.9 write runtime role used solely to seed/mutate persisted RCA state.
 2. A dedicated least-privilege ``SELECT``-only ``NOBYPASSRLS`` read role granted
@@ -733,7 +733,7 @@ async def _advance_incident_revision(
 
 @pytest_asyncio.fixture(scope="module")
 async def pg_read_env() -> AsyncGenerator[dict[str, Any], None]:
-    """Provision disposable PG 16 DB, Alembic 20261207_0004, writer role, and SELECT-only read role."""
+    """Provision disposable PG 16 DB, Alembic 20261210_0005, writer role, and SELECT-only read role."""
     admin_dsn = _resolve_admin_dsn()
     suffix = secrets.token_hex(6)
     db_name = f"aegisops_rca_rq1_{suffix}"

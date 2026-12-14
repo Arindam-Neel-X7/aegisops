@@ -459,9 +459,7 @@ def test_read_contracts_ast_purity_and_deferred_modules_absent() -> None:
     }
     assert not (imported & forbidden), f"Forbidden imports: {imported & forbidden}"
     for deferred in (
-        "engine.py",
         "confidence.py",
-        "runtime.py",
         "evaluation.py",
         "observability.py",
     ):

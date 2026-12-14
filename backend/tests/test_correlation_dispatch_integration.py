@@ -584,7 +584,7 @@ async def test_d1_01_migration_catalog_and_reversible_roundtrip(
     conn = await asyncpg.connect(pg_d1_env["disp_admin_dsn"])
     try:
         head = await conn.fetchval("SELECT version_num FROM alembic_version")
-        assert head == "20261207_0004"
+        assert head == "20261210_0005"
 
         # Verify exact 39 columns (23 immutable + 16 mutable).
         cols = [
@@ -715,7 +715,7 @@ async def test_d1_01_migration_catalog_and_reversible_roundtrip(
         assert up.returncode == 0, up.stdout + up.stderr
         assert (
             await conn.fetchval("SELECT version_num FROM alembic_version")
-            == "20261207_0004"
+            == "20261210_0005"
         )
         await _grant_minimum_runtime_privileges(
             conn, db_name=pg_d1_env["db_name"], role_name=pg_d1_env["role_name"]
