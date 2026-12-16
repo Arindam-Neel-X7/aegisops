@@ -1,0 +1,1252 @@
+{
+  "provenance": "Manual protocol arithmetic and boundary expectations; not actual runtime predictions",
+  "fixtures": [
+    {
+      "id": "F512-01",
+      "key": "accepted_top1",
+      "kind": "metric",
+      "inputs": {
+        "truth": [
+          "A"
+        ],
+        "ranking": [
+          "A",
+          "B"
+        ],
+        "status": "COMPLETE"
+      },
+      "expected": {
+        "top1": [
+          1,
+          1
+        ],
+        "top3": [
+          1,
+          1
+        ],
+        "mrr": [
+          1,
+          1
+        ]
+      },
+      "decisions": [
+        "D512-12"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-02",
+      "key": "wrong_first_right_second",
+      "kind": "metric",
+      "inputs": {
+        "truth": [
+          "B"
+        ],
+        "ranking": [
+          "A",
+          "B"
+        ],
+        "status": "COMPLETE"
+      },
+      "expected": {
+        "top1": [
+          0,
+          1
+        ],
+        "top3": [
+          1,
+          1
+        ],
+        "mrr": [
+          1,
+          2
+        ]
+      },
+      "decisions": [
+        "D512-12"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-03",
+      "key": "true_rank4",
+      "kind": "metric",
+      "inputs": {
+        "truth": [
+          "D"
+        ],
+        "ranking": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "status": "COMPLETE"
+      },
+      "expected": {
+        "top1": [
+          0,
+          1
+        ],
+        "top3": [
+          0,
+          1
+        ],
+        "mrr": [
+          0,
+          1
+        ],
+        "diagnostic_mrr": [
+          1,
+          4
+        ]
+      },
+      "decisions": [
+        "D512-13"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-04",
+      "key": "ambiguous_correct_diagnostic",
+      "kind": "metric",
+      "inputs": {
+        "truth": [
+          "A"
+        ],
+        "ranking": [
+          "A",
+          "B"
+        ],
+        "status": "AMBIGUOUS"
+      },
+      "expected": {
+        "top1": [
+          0,
+          1
+        ],
+        "top3": [
+          0,
+          1
+        ],
+        "mrr": [
+          0,
+          1
+        ],
+        "diagnostic_top1": [
+          1,
+          1
+        ]
+      },
+      "decisions": [
+        "D512-13"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-05",
+      "key": "timeout_positive",
+      "kind": "metric",
+      "inputs": {
+        "truth": [
+          "A"
+        ],
+        "ranking": [],
+        "status": "TIMEOUT"
+      },
+      "expected": {
+        "top1": [
+          0,
+          1
+        ],
+        "positive_denominator": 1,
+        "failure_count": 1
+      },
+      "decisions": [
+        "D512-12"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-06",
+      "key": "unknown_truth",
+      "kind": "metric",
+      "inputs": {
+        "truth_status": "unknown",
+        "truth": [],
+        "status": "COMPLETE"
+      },
+      "expected": {
+        "top1": null,
+        "reason": "unknown_truth",
+        "status_denominator": 1
+      },
+      "decisions": [
+        "D512-15"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-07",
+      "key": "ambiguous_truth",
+      "kind": "metric",
+      "inputs": {
+        "truth_status": "ambiguous",
+        "truth": [],
+        "status": "AMBIGUOUS"
+      },
+      "expected": {
+        "top1": null,
+        "reason": "ambiguous_truth",
+        "status_denominator": 1
+      },
+      "decisions": [
+        "D512-15"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-08",
+      "key": "known_empty_abstention",
+      "kind": "metric",
+      "inputs": {
+        "truth": [],
+        "truth_status": "complete",
+        "truth_kind": "empty_no_root_cause",
+        "status": "INSUFFICIENT_CONTEXT"
+      },
+      "expected": {
+        "top1": null,
+        "reason": "empty_truth_cause_set",
+        "no_fabrication": [
+          1,
+          1
+        ]
+      },
+      "decisions": [
+        "D512-14"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-09",
+      "key": "known_empty_complete",
+      "kind": "metric",
+      "inputs": {
+        "truth": [],
+        "truth_status": "complete",
+        "truth_kind": "empty_no_root_cause",
+        "status": "COMPLETE"
+      },
+      "expected": {
+        "no_fabrication": [
+          0,
+          1
+        ],
+        "false_certainty_count": 1
+      },
+      "decisions": [
+        "D512-20"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-10",
+      "key": "known_empty_timeout",
+      "kind": "metric",
+      "inputs": {
+        "truth": [],
+        "truth_kind": "empty_no_root_cause",
+        "status": "TIMEOUT"
+      },
+      "expected": {
+        "no_fabrication": [
+          0,
+          1
+        ],
+        "failure_count": 1
+      },
+      "decisions": [
+        "D512-14"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-11",
+      "key": "multiple_causes",
+      "kind": "metric",
+      "inputs": {
+        "truth": [
+          "A",
+          "B"
+        ],
+        "accepted": [
+          "A",
+          "C"
+        ],
+        "generated": [
+          "A",
+          "C"
+        ],
+        "status": "COMPLETE"
+      },
+      "expected": {
+        "set_precision": [
+          1,
+          2
+        ],
+        "set_recall": [
+          1,
+          2
+        ],
+        "exact_set": 0,
+        "candidate_any": 1,
+        "candidate_all": 0
+      },
+      "decisions": [
+        "D512-16"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-12",
+      "key": "all_truth_generated_not_displayed",
+      "kind": "metric",
+      "inputs": {
+        "truth": [
+          "D"
+        ],
+        "generated": [
+          "A",
+          "B",
+          "C",
+          "D"
+        ],
+        "accepted": [
+          "A",
+          "B",
+          "C"
+        ],
+        "status": "COMPLETE"
+      },
+      "expected": {
+        "candidate_any": 1,
+        "candidate_all": 1,
+        "top3": [
+          0,
+          1
+        ]
+      },
+      "decisions": [
+        "D512-16"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-13",
+      "key": "three_trial_denominator",
+      "kind": "metric",
+      "inputs": {
+        "truth": [
+          "A"
+        ],
+        "statuses": [
+          "COMPLETE",
+          "AMBIGUOUS",
+          "TIMEOUT"
+        ],
+        "first_predictions": [
+          "A",
+          "A",
+          null
+        ]
+      },
+      "expected": {
+        "top1_unconditional": [
+          1,
+          3
+        ],
+        "top1_conditioned": [
+          1,
+          1
+        ],
+        "positive_coverage": [
+          1,
+          3
+        ]
+      },
+      "decisions": [
+        "D512-12"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-14",
+      "key": "zero_denominator",
+      "kind": "metric",
+      "inputs": {
+        "numerator": 0,
+        "denominator": 0
+      },
+      "expected": {
+        "value": null,
+        "reason": "empty_denominator"
+      },
+      "decisions": [
+        "D512-15"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-15",
+      "key": "nearest_rank_n10",
+      "kind": "metric",
+      "inputs": {
+        "sorted_ns": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10
+        ]
+      },
+      "expected": {
+        "p50": 5,
+        "p90": 9,
+        "p95": 10,
+        "p99": 10
+      },
+      "decisions": [
+        "D512-22"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-16",
+      "key": "strict45_boundary",
+      "kind": "metric",
+      "inputs": {
+        "p90_ns": 45000000000,
+        "all_valid": true,
+        "scope": "live"
+      },
+      "expected": {
+        "target_status": "MISSED"
+      },
+      "decisions": [
+        "D512-23"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-17",
+      "key": "strict85_boundary",
+      "kind": "metric",
+      "inputs": {
+        "blind_human_score": 85
+      },
+      "expected": {
+        "target_status": "MISSED"
+      },
+      "decisions": [
+        "D512-23"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-18",
+      "key": "heuristic80_not_probability",
+      "kind": "metric",
+      "inputs": {
+        "heuristic_confidence": "0.80",
+        "calibration_status": "NOT_CALIBRATED"
+      },
+      "expected": {
+        "brier": null,
+        "ece": null,
+        "target_status": "UNMEASURED",
+        "high_confidence_diagnostic": true
+      },
+      "decisions": [
+        "D512-19"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-19",
+      "key": "zero_citations",
+      "kind": "metric",
+      "inputs": {
+        "valid": 0,
+        "total": 0
+      },
+      "expected": {
+        "value": null,
+        "reason": "empty_denominator",
+        "false_citation_count": 0
+      },
+      "decisions": [
+        "D512-17"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-20",
+      "key": "one_false_citation",
+      "kind": "metric",
+      "inputs": {
+        "valid": 2,
+        "total": 3
+      },
+      "expected": {
+        "reference_correctness": [
+          2,
+          3
+        ],
+        "false_citation_count": 1
+      },
+      "decisions": [
+        "D512-17"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-21",
+      "key": "upstream_false_split",
+      "kind": "metric",
+      "inputs": {
+        "case_id": "demo",
+        "children": [
+          {
+            "incident": "i1",
+            "status": "COMPLETE",
+            "predicted": [
+              "A"
+            ]
+          },
+          {
+            "incident": "i2",
+            "status": "COMPLETE",
+            "predicted": [
+              "A"
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "parent_cases": 1,
+        "logical_predicted_causes": [
+          "A"
+        ],
+        "provenance_incidents": [
+          "i1",
+          "i2"
+        ]
+      },
+      "decisions": [
+        "D512-09"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-22",
+      "key": "upstream_mixed",
+      "kind": "metric",
+      "inputs": {
+        "children": [
+          "COMPLETE",
+          "AMBIGUOUS"
+        ]
+      },
+      "expected": {
+        "parent_status": "PARTIAL_FAILURE",
+        "diagnostic_results_retained": true
+      },
+      "decisions": [
+        "D512-10"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-23",
+      "key": "upstream_empty",
+      "kind": "metric",
+      "inputs": {
+        "children": [],
+        "upstream_status": "SUCCESS",
+        "truth": [
+          "A"
+        ]
+      },
+      "expected": {
+        "parent_status": "NO_INCIDENT",
+        "top1": [
+          0,
+          1
+        ],
+        "case_denominator": 1
+      },
+      "decisions": [
+        "D512-07"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-24",
+      "key": "upstream_expected_failure",
+      "kind": "metric",
+      "inputs": {
+        "children": [],
+        "upstream_status": "CONTEXT_UNAVAILABLE",
+        "truth_kind": "upstream_context_failure_expected"
+      },
+      "expected": {
+        "parent_status": "UPSTREAM_FAILURE",
+        "expected_failure": [
+          1,
+          1
+        ],
+        "cause_accuracy": null
+      },
+      "decisions": [
+        "D512-14"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-25",
+      "key": "repeat_units",
+      "kind": "metric",
+      "inputs": {
+        "cases": 2,
+        "methods": 6,
+        "measured_repetitions": 10,
+        "warmups": 1
+      },
+      "expected": {
+        "unique_case_method_pairs": 12,
+        "measured_trials": 120,
+        "warmups": 12
+      },
+      "decisions": [
+        "D512-24"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-26",
+      "key": "censored30",
+      "kind": "metric",
+      "inputs": {
+        "timeout_ns": 30000000000,
+        "scope_completion": false
+      },
+      "expected": {
+        "completed_latency": null,
+        "censor_lower_bound_ns": 30000000000,
+        "target_status": "UNMEASURED"
+      },
+      "decisions": [
+        "D512-22"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-27",
+      "key": "offline_fast",
+      "kind": "metric",
+      "inputs": {
+        "scope": "rca_core_compute_ns",
+        "p90_ns": 1
+      },
+      "expected": {
+        "live_target_status": "UNMEASURED"
+      },
+      "decisions": [
+        "D512-23"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-28",
+      "key": "low_conf_wrong_complete",
+      "kind": "metric",
+      "inputs": {
+        "status": "COMPLETE",
+        "truth": [
+          "B"
+        ],
+        "predicted": [
+          "A"
+        ],
+        "confidence": "0.79"
+      },
+      "expected": {
+        "false_certainty_count": 1,
+        "high_confidence_false_certainty_count": 0
+      },
+      "decisions": [
+        "D512-20"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-29",
+      "key": "rational_rounding",
+      "kind": "metric",
+      "inputs": {
+        "value": [
+          1,
+          3
+        ],
+        "display_digits": 6
+      },
+      "expected": {
+        "rational": [
+          1,
+          3
+        ],
+        "display": "0.333333"
+      },
+      "decisions": [
+        "D512-26"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-30",
+      "key": "no_human_ratings",
+      "kind": "metric",
+      "inputs": {
+        "automated_reference_correctness": [
+          1,
+          1
+        ],
+        "human_ratings": null
+      },
+      "expected": {
+        "human_target_status": "UNMEASURED"
+      },
+      "decisions": [
+        "D512-23"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-31",
+      "key": "auth_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Any protected hash or source/manifest identity mismatch stops admission."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-01",
+        "diagnostic_field": "auth"
+      },
+      "decisions": [
+        "D512-01"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-32",
+      "key": "split_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Missing/duplicate ID, cross-partition leakage or 25/15 claim rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-02",
+        "diagnostic_field": "split"
+      },
+      "decisions": [
+        "D512-02"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-33",
+      "key": "method_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "New weight, method, threshold, seed or heldout tuning rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-03",
+        "diagnostic_field": "method"
+      },
+      "decisions": [
+        "D512-03"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-34",
+      "key": "pair_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Method-specific truth-selected telemetry or unlogged evidence change rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-04",
+        "diagnostic_field": "pair"
+      },
+      "decisions": [
+        "D512-04"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-35",
+      "key": "truth_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Truth, oracle score/status, injected control or expected cause in child input rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-05",
+        "diagnostic_field": "truth"
+      },
+      "decisions": [
+        "D512-05"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-36",
+      "key": "track_a_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Treating calibration/development as heldout or omitting failed case rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-06",
+        "diagnostic_field": "track_a"
+      },
+      "decisions": [
+        "D512-06"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-37",
+      "key": "track_b_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Picking primary incident, repairing upstream grouping or skipping zero-emission case rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-07",
+        "diagnostic_field": "track_b"
+      },
+      "decisions": [
+        "D512-07"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-38",
+      "key": "lineage_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Synthetic ideal membership or regenerated handoff claimed as original rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-08",
+        "diagnostic_field": "lineage"
+      },
+      "decisions": [
+        "D512-08"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-39",
+      "key": "fanout_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Averaging incidents as independent fault cases or selecting best child rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-09",
+        "diagnostic_field": "fanout"
+      },
+      "decisions": [
+        "D512-09"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-40",
+      "key": "status_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "One successful child hiding another timeout or treating absence as success rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-10",
+        "diagnostic_field": "status"
+      },
+      "decisions": [
+        "D512-10"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-41",
+      "key": "identity_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Overwriting failed trial, best-of-ten selection, duplicate ledger row rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-11",
+        "diagnostic_field": "identity"
+      },
+      "decisions": [
+        "D512-11"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-42",
+      "key": "accuracy_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Counting ambiguous diagnostics as accepted success or missing outcomes as exclusions rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-12",
+        "diagnostic_field": "accuracy"
+      },
+      "decisions": [
+        "D512-12"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-43",
+      "key": "diagnostic_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Replacing operational accuracy with diagnostic metric rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-13",
+        "diagnostic_field": "diagnostic"
+      },
+      "decisions": [
+        "D512-13"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-44",
+      "key": "empty_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Timeout on an emitted known-empty case counted as correct abstention rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-14",
+        "diagnostic_field": "empty"
+      },
+      "decisions": [
+        "D512-14"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-45",
+      "key": "unknown_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Null truth relabeled as known-empty, zero or successful prediction rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-15",
+        "diagnostic_field": "unknown"
+      },
+      "decisions": [
+        "D512-15"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-46",
+      "key": "multi_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "One correct cause represented as recovery of all causes rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-16",
+        "diagnostic_field": "multi"
+      },
+      "decisions": [
+        "D512-16"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-47",
+      "key": "evidence_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Changed ID/value/unit/score/path/claim or secret/exception/action text rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-17",
+        "diagnostic_field": "evidence"
+      },
+      "decisions": [
+        "D512-17"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-48",
+      "key": "coverage_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Dropped failure, silent truncation or complete claim for missing context rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-18",
+        "diagnostic_field": "coverage"
+      },
+      "decisions": [
+        "D512-18"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-49",
+      "key": "confidence_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Heuristic .80 presented as 80% probability or fitted on heldout rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-19",
+        "diagnostic_field": "confidence"
+      },
+      "decisions": [
+        "D512-19"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-50",
+      "key": "false_certainty_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Discarding wrong low-confidence COMPLETE or failures from totals rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-20",
+        "diagnostic_field": "false_certainty"
+      },
+      "decisions": [
+        "D512-20"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-51",
+      "key": "time_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Wall-clock delta as latency, summed percentiles as end-to-end or replay as fresh compute rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-21",
+        "diagnostic_field": "time"
+      },
+      "decisions": [
+        "D512-21"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-52",
+      "key": "censor_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Fast failure/timeout treated as completed RCA or claimed live SLA from offline core rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-22",
+        "diagnostic_field": "censor"
+      },
+      "decisions": [
+        "D512-22"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-53",
+      "key": "target_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Automatic target pass from scores, template tests or core timing rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-23",
+        "diagnostic_field": "target"
+      },
+      "decisions": [
+        "D512-23"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-54",
+      "key": "repeat_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Ten repeats reported as ten independent fault instances or warmup failures discarded from raw rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-24",
+        "diagnostic_field": "repeat"
+      },
+      "decisions": [
+        "D512-24"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-55",
+      "key": "raw_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Synthetic FAILED analysis or inferred zero query/exit/latency rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-25",
+        "diagnostic_field": "raw"
+      },
+      "decisions": [
+        "D512-25"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-56",
+      "key": "recompute_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Producer helper import or comparing processed file to its own receipt only rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-26",
+        "diagnostic_field": "recompute"
+      },
+      "decisions": [
+        "D512-26"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-57",
+      "key": "publish_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "NaN, duplicate JSON key, missing stream, collision, unsafe path/symlink or rename fault cannot replace destination."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-27",
+        "diagnostic_field": "publish"
+      },
+      "decisions": [
+        "D512-27"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-58",
+      "key": "bounds_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Oversize/impossible budget rejects before child start or official write."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-28",
+        "diagnostic_field": "bounds"
+      },
+      "decisions": [
+        "D512-28"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-59",
+      "key": "scope_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Business algorithm adjustment or broader guard weakening rejects pending amendment."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-29",
+        "diagnostic_field": "scope"
+      },
+      "decisions": [
+        "D512-29"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    },
+    {
+      "id": "F512-60",
+      "key": "review_negative",
+      "kind": "rejection",
+      "inputs": {
+        "mutation": "Starting dependent stage or silently rerunning changed heldout protocol rejects."
+      },
+      "expected": {
+        "rejected": true,
+        "intended_decision": "D512-30",
+        "diagnostic_field": "review"
+      },
+      "decisions": [
+        "D512-30"
+      ],
+      "execution_status": "PLANNED_NOT_EXECUTED_IN_A1"
+    }
+  ],
+  "existing_section15_cases": "All42 controls reused from pinned section15_coverage.json; qualification12 remain design records, future execution separately bound"
+}

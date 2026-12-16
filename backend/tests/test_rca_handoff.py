@@ -121,7 +121,6 @@ def test_handoff_module_ast_purity_and_red_safety() -> None:
 
     for deferred in (
         "confidence.py",
-        "evaluation.py",
         "observability.py",
     ):
         assert not (BACKEND_DIR / "app" / "rca" / deferred).exists()
