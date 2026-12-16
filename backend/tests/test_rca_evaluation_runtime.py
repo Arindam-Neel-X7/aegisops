@@ -544,35 +544,83 @@ def test_official_raw_trial_outcome_contract_roundtrip_on_synthetic_input(
 # ============================================================================
 
 
-def test_phase4_lineage_extraction_and_tamper_rejection() -> None:
+def _resolve_phase4_raw_fixture(
+    dev_inputs: tuple[ev.ReportingProtocol, str, dict[str, rt.PreparedCaseInputs]],
+    tmp_path: Path,
+) -> tuple[Path, str]:
+    """Use retained Phase 4 archive when present locally; otherwise build a portable 3-case fixture for CI."""
+    if PHASE4_RAW_PATH.is_file():
+        return PHASE4_RAW_PATH, rt.ORIGINAL_PHASE4_RAW_SHA256
+    _, _, prepared_map = dev_inputs
+    h1 = json.loads(
+        prepared_map["RCA-DEV-01"].incident_slots[0].raw_handoff.decode("utf-8")
+    )
+    h2 = json.loads(
+        prepared_map["RCA-DEV-02"].incident_slots[0].raw_handoff.decode("utf-8")
+    )
+    portable_payload = {
+        "runs": [
+            {
+                "plan": {"run": "case-006.reference.measured.000"},
+                "terminal_status": "SUCCESS",
+                "enrichments": [{"handoff": h1}, {"handoff": h2}],
+            },
+            {
+                "plan": {"run": "case-012.reference.measured.000"},
+                "terminal_status": "SUCCESS",
+                "enrichments": [],
+            },
+            {
+                "plan": {"run": "case-015.reference.measured.000"},
+                "terminal_status": "CONTEXT_UNAVAILABLE",
+                "enrichments": [],
+            },
+        ]
+    }
+    raw_bytes = json.dumps(
+        portable_payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    fixture_path = tmp_path / "portable_phase4_raw_outcomes.json"
+    fixture_path.write_bytes(raw_bytes)
+    return fixture_path, hashlib.sha256(raw_bytes).hexdigest()
+
+
+def test_phase4_lineage_extraction_and_tamper_rejection(
+    dev_inputs: tuple[ev.ReportingProtocol, str, dict[str, rt.PreparedCaseInputs]],
+    tmp_path: Path,
+) -> None:
     """Extract verbatim emitted Phase 4 handoffs & zero-emission cases; reject bad SHA."""
-    assert (
-        PHASE4_RAW_PATH.is_file()
-    ), f"Expected Phase 4 raw archive at {PHASE4_RAW_PATH}"
+    phase4_path, expected_sha = _resolve_phase4_raw_fixture(dev_inputs, tmp_path)
     status6, loc6, binding6, slots6 = rt.extract_phase4_upstream_handoffs(
-        phase4_raw_path=PHASE4_RAW_PATH,
+        phase4_raw_path=phase4_path,
         phase4_case_id="case-006",
+        expected_raw_sha256=expected_sha,
     )
     assert status6 == "SUCCESS"
     assert loc6 == "case-006.reference.measured.000"
-    assert binding6.sha256 == rt.ORIGINAL_PHASE4_RAW_SHA256
+    assert binding6.sha256 == expected_sha
     assert len(slots6) == 2
 
     status12, _, _, slots12 = rt.extract_phase4_upstream_handoffs(
-        phase4_raw_path=PHASE4_RAW_PATH,
+        phase4_raw_path=phase4_path,
         phase4_case_id="case-012",
+        expected_raw_sha256=expected_sha,
     )
     assert status12 == "SUCCESS" and slots12 == ()
 
     status15, _, _, slots15 = rt.extract_phase4_upstream_handoffs(
-        phase4_raw_path=PHASE4_RAW_PATH,
+        phase4_raw_path=phase4_path,
         phase4_case_id="case-015",
+        expected_raw_sha256=expected_sha,
     )
     assert status15 == "CONTEXT_UNAVAILABLE" and slots15 == ()
 
     with pytest.raises(rt.EvaluationRuntimeError, match="SHA-256 mismatch"):
         rt.extract_phase4_upstream_handoffs(
-            phase4_raw_path=PHASE4_RAW_PATH,
+            phase4_raw_path=phase4_path,
             phase4_case_id="case-006",
             expected_raw_sha256="0" * 64,
         )
@@ -582,7 +630,8 @@ def test_track_b_multi_incident_fanout_and_zero_emission_qualification(
     dev_inputs: tuple[ev.ReportingProtocol, str, dict[str, rt.PreparedCaseInputs]],
     tmp_path: Path,
 ) -> None:
-    """Qualify Track B multi-incident fanout (2 real Phase 4 handoffs) + zero-emission cases."""
+    """Qualify Track B multi-incident fanout (2 emitted Phase 4 handoffs) + zero-emission cases."""
+    phase4_path, expected_sha = _resolve_phase4_raw_fixture(dev_inputs, tmp_path)
     _, protocol_fp, prepared_map = dev_inputs
     canonical_topo = prepared_map["RCA-DEV-01"].topology
     policy_fp = compute_policy_fingerprint(
@@ -590,10 +639,11 @@ def test_track_b_multi_incident_fanout_and_zero_emission_qualification(
     )
     ledger = rt.RawCaptureLedger(tmp_path / "track_b_qual")
 
-    # 1. Multi-incident fanout using real Phase 4 case-006 (2 emitted incidents) + synthetic obs.
+    # 1. Multi-incident fanout using Phase 4 case-006 (2 emitted incidents) + synthetic obs.
     status6, loc6, binding6, slots6 = rt.extract_phase4_upstream_handoffs(
-        phase4_raw_path=PHASE4_RAW_PATH,
+        phase4_raw_path=phase4_path,
         phase4_case_id="case-006",
+        expected_raw_sha256=expected_sha,
     )
     members6 = tuple(
         sorted(
@@ -701,8 +751,9 @@ def test_track_b_multi_incident_fanout_and_zero_emission_qualification(
         ("case-015", "RCA-QUAL-UP-ZERO-15", "UPSTREAM_FAILURE"),
     ):
         st_z, loc_z, bind_z, slots_z = rt.extract_phase4_upstream_handoffs(
-            phase4_raw_path=PHASE4_RAW_PATH,
+            phase4_raw_path=phase4_path,
             phase4_case_id=phase4_cid,
+            expected_raw_sha256=expected_sha,
         )
         assert slots_z == ()
         rt_zero = rt.WorkerRuntimeCasePayload(
