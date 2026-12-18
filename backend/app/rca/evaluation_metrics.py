@@ -2305,6 +2305,9 @@ def process_raw_outcomes(
     live_latency: LiveLatencyPopulationInput | None = None,
     require_identical_case_inputs: bool = True,
     allow_unverified_synthetic: bool = False,
+    observer: Any | None = None,
+    parent_operation_id: str | None = None,
+    observation_provenance: Any | None = None,
 ) -> ProcessedEvaluationBundle:
     """Reduce captured raw trial outcomes into exact M1 metrics and target assessments.
 
@@ -2318,109 +2321,161 @@ def process_raw_outcomes(
     - Exact rational reduction, Track B per-case fanout union, evidence fidelity
       auditing, honest censoring, and strict target evaluation.
     """
-    trials = tuple(raw_outcomes)
-    if not trials:
-        raise EvaluationMetricsError("Cannot process empty raw_outcomes sequence")
-    if artifacts_root is None and not allow_unverified_synthetic:
-        raise EvaluationMetricsError(
-            "artifacts_root: retained sources required; synthetic mode must be explicit"
-        )
+    from contextlib import nullcontext
 
-    seen_trial_ids: set[str] = set()
-    seen_tuple_keys: set[tuple[str, str, str, bool, int]] = set()
-    case_input_bindings: dict[tuple[str, str], tuple[str, str]] = {}
+    from app.rca.observability import active_observer, safe_merge_provenance
 
-    measured_by_group: dict[tuple[str, ev.MethodId], list[RawTrialLike]] = defaultdict(
-        list
+    obs = active_observer(observer)
+    obs_prov = (
+        safe_merge_provenance(observation_provenance) if obs is not None else None
     )
-    warmup_by_group: dict[tuple[str, ev.MethodId], list[RawTrialLike]] = defaultdict(
-        list
-    )
-
-    for trial in trials:
-        if trial.protocol_fingerprint != protocol_fingerprint:
-            raise EvaluationMetricsError(
-                f"Protocol fingerprint mismatch on trial {trial.plan.trial_id}"
-            )
-        if trial.plan.trial_id in seen_trial_ids:
-            raise EvaluationMetricsError(
-                f"Duplicate trial_id in raw outcomes: {trial.plan.trial_id}"
-            )
-        seen_trial_ids.add(trial.plan.trial_id)
-
-        tkey = (
-            trial.plan.key.partition,
-            trial.plan.key.case_id,
-            trial.plan.key.method_id,
-            trial.plan.key.warmup,
-            trial.plan.key.repetition,
+    reduce_cm: Any = (
+        obs.operation(
+            "evaluation.reduce",
+            route="EVALUATION_REDUCTION",
+            provenance=obs_prov,
+            parent_operation_id=parent_operation_id,
         )
-        if tkey in seen_tuple_keys:
-            raise EvaluationMetricsError(f"Duplicate scheduled trial key: {tkey}")
-        seen_tuple_keys.add(tkey)
-
-        if require_identical_case_inputs:
-            case_pair = (trial.plan.key.partition, trial.plan.key.case_id)
-            binding_pair = (
-                trial.runtime_input_fingerprint,
-                trial.source_observations.sha256,
-            )
-            prev = case_input_bindings.get(case_pair)
-            if prev is None:
-                case_input_bindings[case_pair] = binding_pair
-            elif prev != binding_pair:
+        if obs is not None and obs_prov is not None
+        else nullcontext(None)
+    )
+    with reduce_cm as reduce_span:
+        try:
+            trials = tuple(raw_outcomes)
+            if not trials:
                 raise EvaluationMetricsError(
-                    f"Non-identical runtime inputs across methods for {case_pair}"
+                    "Cannot process empty raw_outcomes sequence"
+                )
+            if artifacts_root is None and not allow_unverified_synthetic:
+                raise EvaluationMetricsError(
+                    "artifacts_root: retained sources required; synthetic mode must be explicit"
                 )
 
-        group_key = (trial.plan.key.partition, trial.plan.key.method_id)
-        if trial.plan.key.warmup:
-            _verify_trial_invariants(trial)
-            warmup_by_group[group_key].append(trial)
-        else:
-            measured_by_group[group_key].append(trial)
+            seen_trial_ids: set[str] = set()
+            seen_tuple_keys: set[tuple[str, str, str, bool, int]] = set()
+            case_input_bindings: dict[tuple[str, str], tuple[str, str]] = {}
 
-    all_group_keys = sorted(set(measured_by_group) | set(warmup_by_group))
-    official_results: list[ev.ProcessedMethodResult] = []
-    qual_results: list[QualificationProcessedMethodResult] = []
-    breakdowns: list[PopulationBreakdown] = []
-    latency_diagnostics: dict[str, tuple[LatencyScopeDiagnostic, ...]] = {}
-    confidence_diagnostics: dict[str, ConfidenceDiagnosticSummary] = {}
-    display_decimal6: dict[str, dict[str, str | None]] = {}
+            measured_by_group: dict[tuple[str, ev.MethodId], list[RawTrialLike]] = (
+                defaultdict(list)
+            )
+            warmup_by_group: dict[tuple[str, ev.MethodId], list[RawTrialLike]] = (
+                defaultdict(list)
+            )
 
-    for partition, method_id in all_group_keys:
-        m_trials = measured_by_group.get((partition, method_id), [])
-        w_trials = warmup_by_group.get((partition, method_id), [])
-        res_obj, breakdown, lat_diags, conf_diag, disp_map = _reduce_group(
-            partition=partition,
-            method_id=method_id,
-            measured_trials=m_trials,
-            warmup_trials=w_trials,
-            truth_map=truth_map,
-            raw_outcomes_sha256=raw_outcomes_sha256,
-            protocol_fingerprint=protocol_fingerprint,
-            artifacts_root=artifacts_root,
-        )
-        group_label = f"{partition}:{method_id}"
-        if isinstance(res_obj, ev.ProcessedMethodResult):
-            official_results.append(res_obj)
-        else:
-            qual_results.append(res_obj)
-        breakdowns.append(breakdown)
-        latency_diagnostics[group_label] = lat_diags
-        confidence_diagnostics[group_label] = conf_diag
-        display_decimal6[group_label] = disp_map
+            for trial in trials:
+                if trial.protocol_fingerprint != protocol_fingerprint:
+                    raise EvaluationMetricsError(
+                        f"Protocol fingerprint mismatch on trial {trial.plan.trial_id}"
+                    )
+                if trial.plan.trial_id in seen_trial_ids:
+                    raise EvaluationMetricsError(
+                        f"Duplicate trial_id in raw outcomes: {trial.plan.trial_id}"
+                    )
+                seen_trial_ids.add(trial.plan.trial_id)
 
-    targets = assess_targets(human_rating=human_rating, live_latency=live_latency)
-    return ProcessedEvaluationBundle(
-        protocol_fingerprint=protocol_fingerprint,
-        raw_outcomes_sha256=raw_outcomes_sha256,
-        source_bindings_verified=artifacts_root is not None,
-        official_results=tuple(official_results),
-        qualification_results=tuple(qual_results),
-        breakdowns=tuple(breakdowns),
-        latency_diagnostics=latency_diagnostics,
-        confidence_diagnostics=confidence_diagnostics,
-        targets=targets,
-        display_decimal6=display_decimal6,
-    )
+                tkey = (
+                    trial.plan.key.partition,
+                    trial.plan.key.case_id,
+                    trial.plan.key.method_id,
+                    trial.plan.key.warmup,
+                    trial.plan.key.repetition,
+                )
+                if tkey in seen_tuple_keys:
+                    raise EvaluationMetricsError(
+                        f"Duplicate scheduled trial key: {tkey}"
+                    )
+                seen_tuple_keys.add(tkey)
+
+                if require_identical_case_inputs:
+                    case_pair = (trial.plan.key.partition, trial.plan.key.case_id)
+                    binding_pair = (
+                        trial.runtime_input_fingerprint,
+                        trial.source_observations.sha256,
+                    )
+                    prev = case_input_bindings.get(case_pair)
+                    if prev is None:
+                        case_input_bindings[case_pair] = binding_pair
+                    elif prev != binding_pair:
+                        raise EvaluationMetricsError(
+                            f"Non-identical runtime inputs across methods for {case_pair}"
+                        )
+
+                group_key = (trial.plan.key.partition, trial.plan.key.method_id)
+                if trial.plan.key.warmup:
+                    _verify_trial_invariants(trial)
+                    warmup_by_group[group_key].append(trial)
+                else:
+                    measured_by_group[group_key].append(trial)
+
+            all_group_keys = sorted(set(measured_by_group) | set(warmup_by_group))
+            official_results: list[ev.ProcessedMethodResult] = []
+            qual_results: list[QualificationProcessedMethodResult] = []
+            breakdowns: list[PopulationBreakdown] = []
+            latency_diagnostics: dict[str, tuple[LatencyScopeDiagnostic, ...]] = {}
+            confidence_diagnostics: dict[str, ConfidenceDiagnosticSummary] = {}
+            display_decimal6: dict[str, dict[str, str | None]] = {}
+
+            for partition, method_id in all_group_keys:
+                m_trials = measured_by_group.get((partition, method_id), [])
+                w_trials = warmup_by_group.get((partition, method_id), [])
+                res_obj, breakdown, lat_diags, conf_diag, disp_map = _reduce_group(
+                    partition=partition,
+                    method_id=method_id,
+                    measured_trials=m_trials,
+                    warmup_trials=w_trials,
+                    truth_map=truth_map,
+                    raw_outcomes_sha256=raw_outcomes_sha256,
+                    protocol_fingerprint=protocol_fingerprint,
+                    artifacts_root=artifacts_root,
+                )
+                group_label = f"{partition}:{method_id}"
+                if isinstance(res_obj, ev.ProcessedMethodResult):
+                    official_results.append(res_obj)
+                else:
+                    qual_results.append(res_obj)
+                breakdowns.append(breakdown)
+                latency_diagnostics[group_label] = lat_diags
+                confidence_diagnostics[group_label] = conf_diag
+                display_decimal6[group_label] = disp_map
+
+            targets = assess_targets(
+                human_rating=human_rating, live_latency=live_latency
+            )
+            bundle = ProcessedEvaluationBundle(
+                protocol_fingerprint=protocol_fingerprint,
+                raw_outcomes_sha256=raw_outcomes_sha256,
+                source_bindings_verified=artifacts_root is not None,
+                official_results=tuple(official_results),
+                qualification_results=tuple(qual_results),
+                breakdowns=tuple(breakdowns),
+                latency_diagnostics=latency_diagnostics,
+                confidence_diagnostics=confidence_diagnostics,
+                targets=targets,
+                display_decimal6=display_decimal6,
+            )
+        except BaseException:
+            if reduce_span is not None:
+                try:
+                    reduce_span.classify_failure(
+                        failure_code="EVALUATION_FAILURE", recoverable=False
+                    )
+                except Exception:
+                    pass
+            raise
+
+        if reduce_span is not None:
+            try:
+                code_revs = {t.code_revision for t in trials}
+                bundles = {t.executed_source_bundle_sha256 for t in trials}
+                bind_kwargs: dict[str, Any] = {"run_id": raw_outcomes_sha256}
+                if len(code_revs) == 1:
+                    bind_kwargs["code_revision"] = next(iter(code_revs))
+                if len(bundles) == 1:
+                    bind_kwargs["executed_source_bundle_sha256"] = next(iter(bundles))
+                reduce_span.bind(safe_merge_provenance(obs_prov, **bind_kwargs))
+                reduce_span.set_fields(
+                    reported_failure_count=0, business_reason="REDUCED"
+                )
+            except Exception:
+                pass
+        return bundle

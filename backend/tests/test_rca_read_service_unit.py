@@ -245,7 +245,6 @@ def test_read_repository_and_service_ast_purity_and_red_safety() -> None:
     rca_dir = BACKEND_DIR / "app" / "rca"
     for deferred in (
         "confidence.py",
-        "observability.py",
     ):
         assert not (rca_dir / deferred).exists(), f"{deferred} must remain absent"
 

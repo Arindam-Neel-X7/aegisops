@@ -1,10 +1,10 @@
 AegisOps Implementation Progress
-Last updated: 2026-12-02
-Current phase: 4 - Incident Correlation and Topology-Aware Grouping
-Current step: 4.14-D1 - Progress documentation updated; independent D1 review pending
-Status: Phase 4 implementation and qualification are reconciled through independently approved Task 4.14-R1. This D1 documentation update is submitted for independent review. Final Phase 4 approval and freeze remain pending; G1 is unstarted and Phase 5 is unauthorized. E1's quality target remains MISSED, live latency NOT_MEASURED and controlled compute budget NOT_DEMONSTRATED.
+Last updated: 2026-12-18 (Asia/Calcutta)
+Current phase: 5 - Root Cause Analysis (RCA)
+Current step: 5.13-D1 - Progress documentation updated; independent D1 review pending
+Status: Task 5.13 implementation and evidence are reconciled through independently approved R1. D1 documentation is submitted for independent review; G1, final Task 5.13 release/closure and Task 5.14 remain pending. Confidence remains heuristic and uncalibrated; prior missed/unmeasured targets and limitations are retained without waiver.
 
-Current evidence reference: [Task 4.14-R1 final reconciliation](<D:/AegisOps/Documents/Phase 4 Execution/Task 4.14/TASK_4.14-R1_Execution_Report.md>). The latest Task 4.14 entry is at the end of this file and supersedes older next-action snapshots for current status. Earlier sections, including Task 4.9's original Task 4.10-not-started wording, retain their historical dates and bytes. This document does not authorize G1 or Phase 5.
+Current evidence reference: [Task 5.13-R1 reconciliation](<D:/AegisOps/Documents/Phase 5 Execution/Task 5.13-R1/TASK_5.13-R1_Execution_Report.md>) and [independent R1 approval](<D:/AegisOps/scratch/task_5_13_r1_review/approval_receipt.json>). The Task 5.13 entry at the end of this file supplies current status; earlier dated next-action and authorization statements remain historical. This document does not authorize G1 publication or Task 5.14.
 
 Historical Phase 2 summary (2026-09-30): Phase 2 is complete, approved, and frozen. Steps 2.1 through 2.11 are complete. Phase 2 implements the detached simulator-to-telemetry bridge, live Kafka transport, VictoriaMetrics persistence for METRIC events, OpenSearch persistence for LOG and SYSTEM events, unified query adapters, exact-byte quarantine, replay, readiness, and observability contracts. All 8 canonical simulator scenarios are proven end-to-end through the real telemetry pipeline with zero terminal lag, zero healthy quarantine, and exact event-ID reconciliation. Final backend regression passed with 415 / 415 tests (379 non-integration, 36 live integration), and GitHub Actions run 36703187521 passed all four CI jobs.
 Verified completed work
@@ -2819,3 +2819,81 @@ The existing implementation HEAD is `0e7668fe0fcb60f0a3d0c19833f29b042d617185` (
 **Next action: independent D1 documentation review.** Only after approval and separate explicit authorization may G1 stage an exact approved path set, commit, push and inspect CI. Final Phase 4 release approval/freeze and any later Phase 5 authorization remain separate. No Phase 4 completion percentage, production-readiness claim or next-stage execution is inferred here.
 
 Evidence: [R1 final report](<D:/AegisOps/Documents/Phase 4 Execution/Task 4.14/TASK_4.14-R1_Execution_Report.md>), [R1 non-writing receipt](<D:/AegisOps/outputs/Task_4.14-R1_Submission_Receipt.json>), [42-row reconciliation](<D:/AegisOps/outputs/Task_4.14-R1-evidence/04_acceptance_reconciliation.json>), [E1 findings](<D:/AegisOps/outputs/Task_4.14-R1-evidence/05_evaluation_findings.json>) and [I1-R1 cleanup report](<D:/AegisOps/Documents/Phase 4 Execution/Task 4.14/TASK_4.14-I1-R1_Execution_Report.md>). These local evidence packages are external to Git and must be preserved separately from a checkout. D1's eventual report and external receipt record the actual documentation verification; they are not preclaimed by this entry.
+
+
+## Phase 5 — Task 5.13: Operational Evidence and Failure Isolation
+
+Updated: **2026-12-18 (Asia/Calcutta)**.
+
+Status: **R1 independently approved; D1 documentation updated and submitted for independent review. G1 and Task 5.14 remain unstarted. Task 5.13 final release and closure approval are pending.**
+
+This entry supersedes older next-action snapshots for current project status. Earlier dated narratives, including the Phase 4 authorization/release snapshots, remain historical records. This documentation update does not declare Phase 5 complete or authorize publication or the next task.
+
+### Delivered capability and decision boundary
+
+- Bounded operation/failure/provenance contracts and an RCA-specific collector record the 45 named authoritative operations across validation, context/provider reads, candidates, scoring/ranking, explanation, persistence, read/projection, evaluation and controlled runtime settlement. Logical operations, attempts, physical deliveries and replay work remain distinct.
+- Trusted tenant/environment, incident revision, input/context/config/code fingerprints, correlation/run identities, timing scopes and typed sanitized failures are propagated without retaining exception objects. Missing or lost observations remain explicitly incomplete or unavailable.
+- Synchronous/asynchronous sink failures preserve business results and original exception/cause identity. Bounded admission, deadline/cancellation isolation and recoverable resource ownership preserve the actual native worker handle through cleanup; observations do not become ranking decisions or an unbounded shutdown dependency.
+- Reproducibility compares pinned semantic outputs separately from volatile observer IDs, clocks and delivery diagnostics. Candidate/scoring/ranking rules, heuristic confidence semantics, incident ownership and durable publication behavior remain unchanged.
+
+R1 and its independent review reconcile **AG1, AG2, AG3 and BOUNDARY**, **12 requirements**, **18 decisions**, **45 named operations**, **54 layered fixture oracles**, **21 cross-rule oracles**, **45 schema cases** and **7 strict raw cases**, with no unresolved acceptance claims. The 54 fixtures are layered qualifications; they are not 54 separate full-infrastructure runs.
+
+The boundary audit covers all 147 application Python files. Existing non-instrumented decision/contract modules include `backend/app/rca/repository.py`, `backend/app/rca/read_repository.py`, `backend/app/rca/truth_boundary.py`, `backend/app/rca/persistence_contracts.py` and `backend/app/rca/config.py`. The frozen R1 review retains **IR513-R1-01**, a nonblocking filename-metadata finding; this progress entry uses the actual filenames without modifying the frozen R1 report. `backend/app/rca/confidence.py` remains absent.
+
+### Retained verification results — no new D1 test execution
+
+| Disjoint retained bucket | Total nodes | Passed | Failed | Qualification |
+|---|---:|---:|---:|---|
+| V1 backend non-integration, unfiltered | 5,988 | 5,987 | 1 | Sole failure is inherited O1-LIM-01; preserved without waiver |
+| V1 live PostgreSQL checkpoint integration | 35 | 35 | 0 | Carried forward with unchanged source/dependencies |
+| V1 live RCA read integration | 8 | 8 | 0 | Carried forward with unchanged source/dependencies |
+| V1-R1 real-path observability integration | 7 | 7 | 0 | Fresh at V1-R1; retained by R1 and D1 |
+| **Disjoint total** | **6,038** | **6,037** | **1** | **Zero errors/skips in these retained buckets** |
+
+The filtered backend execution has **5,987/5,987 passes**, excluding only the unchanged O1-LIM-01 workspace-state assertion. It is an alternative execution of the same passing nodes and is not added to the disjoint total. The historical unchanged test's authenticated clean-source-copy **1/1 pass** remains separate and is not relabeled as a main-workspace pass.
+
+All **531 new Task 5.13 nodes pass**: **524** non-integration nodes already contained in the retained backend run and **7** V1-R1 live nodes. The 524-node T1-R2 qualification, 42 controlled semantic comparison pairs and overlapping stage runs are not added again. R1 and D1 perform evidence/document reconciliation, not fresh application or infrastructure qualification. Unrelated earlier-phase integration suites are not claimed as rerun. Retained static checks pass; mypy retains two informational unchecked-untyped-body notes across 147 application files.
+
+### Real-path journals, semantic equality and cleanup
+
+The approved V1-R1 repair closes the original V1 fixture/evidence findings while preserving the failed submission and diagnostic runs:
+
+- **F513-47** follows amendment **A513-T1-R1-01**: one no-op and one enabled assembly using required VictoriaMetrics and OpenSearch logs, seven real operations per arm and fourteen aggregate source entries. No-op source work is distinct from zero retained no-op observations.
+- **F513-48** uses equivalent initial durable states for absent, healthy, synchronously failing and asynchronously failing sink modes. Independent original/replay source journals reconcile provider calls, transactions, broker settlement and zero fictitious replay compute/provider work. Each original has five real HTTP dispatches; each committed replay has zero.
+- **F513-51** retains a separate native source trace despite observation IPC loss: 29 distinct child operations (41 calls), a successful durable result and honest `INCOMPLETE / IPC_UNAVAILABLE` observations. Seven journal/IPC tamper controls reject.
+- Across all five equivalent live arms, including IPC loss, the ten raw canonical artifacts contain byte-identical complete analysis and Phase 6 outputs: analysis SHA-256 `b7f9c690dc87d1f7de859e13672c16dc343798d2603241c47e74d4c23c8f77a0`; Phase 6 SHA-256 `644abd9f99cf427becb97a597282d8cd37210a885396e9441925e0f01768d767`. Nine semantic mutation controls reject. Read/handoff equality and lineage remain exact.
+- The 21 independent `SOURCE_CALL_JOURNAL_V1` files retain process/sequence/window completeness. Repeated development retained-checkpoint comparisons report `MATCH`; repeated live reassembly preserves context fingerprints with measured monotonic scopes. These observations establish no new performance-target achievement.
+
+Retained execution-time cleanup verifies all eight shared-infrastructure invariants and removal of run-owned PostgreSQL databases/roles, isolated Kafka groups/container, Neo4j topology namespace, VictoriaMetrics/OpenSearch records and lock artifacts, with an empty observer registry. These are recorded live qualification results, not a fresh D1 readiness/cleanup audit. The immutable Task 5.12 official package remains preserved (19,357 files; manifest SHA-256 `41a62b3ee703e3cd052ad9abcbe534dd0dc4b8b92a37e44626f174cb0343d2d2`).
+
+### Limitations retained without waiver
+
+All eleven R1 limitations remain in effect, interpreted at their originating stage:
+
+| ID | Retained qualification |
+|---|---|
+| O1-LIM-01 | The main-workspace package-absence assertion fails because the approved Task 5.12 package is retained. Its clean-copy pass does not replace that failure. |
+| O1-LIM-03 | Python daemon threads cannot be forcibly killed. Uncooperative callbacks/finalizers retain owned handles and PENDING state until actual completion; executor delegation is rejected before extra thread creation. |
+| RT1-LIM-03 | Native `close() -> False` remains `False` with `CLEANUP_PENDING`. COMPLETE cardinality is not proof of completed asynchronous cleanup. |
+| RT1-LIM-05 | Two informational mypy notes, prior Phase 4/5 target misses, upstream grouping limits, uncalibrated confidence, unmeasured human-explanation/live-latency targets and unsuccessful evaluation outcomes remain visible. |
+| T1-R1-A513-01 | F513-47 uses the approved required-logs-enabled seven-operation-per-arm amendment, not the superseded draft setup. |
+| V1-R1-LIM-01 | The verified V1 backend/checkpoint/read runs are carried forward by source/dependency binding; only seven repaired live tests are fresh at V1-R1. None are fresh D1 runs. |
+| V1-R1-LIM-02 | Controlled development namespaces and fixtures only; no held-out benchmark rerun, calibration fitting, threshold tuning or new performance-target claim. |
+| R1-LIM-01 | R1 reconciles existing evidence and proposed release bytes without pytest or live-service execution. D1 changes documentation only. |
+| R1-LIM-02 | Two inherited unrelated worktree items, both recovery stashes and the archive ref remain preserved and excluded from release scope. |
+| R1-LIM-03 | Unrelated Phase 4/earlier-phase integration suites were not rerun for Task 5.13 and are not represented as fresh results. |
+| R1-LIM-04 | R1's D1/G1-not-started statement is its historical stop boundary. D1 is now separately authorized; G1 remains unstarted and requires independent D1 review and separate execution authorization. |
+
+Prior Phase 4 evaluation quality remains **MISSED** (canonical exact partition 1/8 against the >90% proxy); live-orchestration latency remains **NOT_MEASURED**, and the controlled-compute budget remains **NOT_DEMONSTRATED**. Later RCA confidence remains heuristic and uncalibrated. Task 5.13 does not rerun or waive these evaluations, establish statistical certainty, or activate a Phase 6 consumer/agent workflow.
+
+### Release scope, preservation and next action
+
+R1 qualifies **27 implementation/test paths**: nine modified production callers, two new observability modules, seven approved legacy guard amendments and nine new test modules. D1 adds only this progress-document change. The **proposed G1 scope is those 27 paths plus `docs/Progress.md` (28 paths), conditional on independent D1 approval**; no staging is authorized by this entry.
+
+The approved A513-01 guard bytes and two RT1 compatibility amendments remain unchanged. R1 retains its exact LF candidate handling for the CRLF qualification test and the six legacy one-element-tuple formatting differences; no D1 formatting repair is applied to those frozen files. The inherited unrelated `backend/tests/test_correlation_observability_integration.py` comment and `docs/architecture/task-4.9-incident-persistence.md` remain excluded and untouched.
+
+HEAD and local `origin/master` remain `b84a166bff380f122ebb22a06041330b927d6e61` (Task 5.12 CI portability repair); staging is empty, both stashes and `refs/archive/task-5.5-title-only` remain preserved, and `core.autocrlf=true` is unchanged. No Task 5.13 commit, push or new CI run has occurred. Publication and final Task 5.13 closure are not claimed.
+
+**Next action: independent Task 5.13-D1 documentation review.** After approval and separate authorization, G1 may stage only its exact approved paths, commit, push and inspect all required CI jobs. Task 5.14 remains unstarted.
+
+Evidence: [R1 execution report](<D:/AegisOps/Documents/Phase 5 Execution/Task 5.13-R1/TASK_5.13-R1_Execution_Report.md>), [R1 independent review](<D:/AegisOps/scratch/task_5_13_r1_review/TASK_5.13-R1_Independent_Review.md>), [R1 approval receipt](<D:/AegisOps/scratch/task_5_13_r1_review/approval_receipt.json>), [acceptance matrix](<D:/AegisOps/outputs/Task_5.13-R1-evidence/01_acceptance_and_requirement_matrix.json>), [27-path release manifest](<D:/AegisOps/outputs/Task_5.13-R1-evidence/02_source_and_release_manifest.json>), [test reconciliation](<D:/AegisOps/outputs/Task_5.13-R1-evidence/04_command_and_test_reconciliation.json>), [reproducibility ledger](<D:/AegisOps/outputs/Task_5.13-R1-evidence/05_reproducibility_ledger.json>) and [limitations register](<D:/AegisOps/outputs/Task_5.13-R1-evidence/06_limitations_register.json>). These frozen local packages are external to Git and must be retained separately from a checkout. D1's separate submission/post-validation receipts bind the actual documentation change; producer verification does not confer independent approval.

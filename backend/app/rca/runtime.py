@@ -8,6 +8,7 @@ death cannot undo committed data and never acknowledges an input offset.
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 import hashlib
@@ -196,14 +197,77 @@ class InvocationLock:
         # Keep the stable lock inode. Unlinking it permits split ownership.
 
 
+def _classify_runtime_exception(exc: BaseException) -> tuple[str, bool | None]:
+    rec: bool | None = None
+    try:
+        if isinstance(exc, RuntimeContractError):
+            reason = exc.reason
+            if reason is RuntimeReason.DEADLINE_EXCEEDED:
+                return "QUERY_TIMEOUT", True
+            if reason in (
+                RuntimeReason.CLAIM_LOST,
+                RuntimeReason.INVOCATION_OWNERSHIP_DENIED,
+                RuntimeReason.RESTART_BINDING_CONFLICT,
+            ):
+                return "PERSISTENCE_CONFLICT", True
+            if reason is RuntimeReason.EXECUTION_PIN_MISMATCH:
+                return "TENANT_OR_VERSION_MISMATCH", True
+            if reason in (
+                RuntimeReason.INPUT_REJECTED,
+                RuntimeReason.INVALID_CONTRACT,
+                RuntimeReason.TRUTH_BOUNDARY_REJECTED,
+                RuntimeReason.AUTHORITY_REJECTED,
+            ):
+                return "INVALID_HANDOFF", False
+            if reason is RuntimeReason.HANDOFF_REJECTED:
+                return "PROJECTION_FAILURE", False
+            if reason is RuntimeReason.READ_LINEAGE_MISMATCH:
+                return "READ_FAILURE", False
+            return "PERSISTENCE_FAILURE", True
+        raw_rec = getattr(exc, "recoverable", None)
+        if type(raw_rec) is bool:  # noqa: E721
+            rec = raw_rec
+    except Exception:
+        rec = None
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return "QUERY_TIMEOUT", rec
+    return "PERSISTENCE_FAILURE", rec
+
+
+def _ingest_child_observation(obs: Any, message: Mapping[str, Any]) -> bool:
+    """Bounded non-throwing parent-side ingestion of child observation IPC."""
+    try:
+        if "observation_snapshot_b64" in message:
+            raw_b64 = message.get("observation_snapshot_b64")
+            if type(raw_b64) is not str or not raw_b64:  # noqa: E721
+                obs.record_ipc_loss("IPC_CORRUPT")
+                return True
+            try:
+                raw_bytes = base64.b64decode(raw_b64.encode("ascii"), validate=True)
+            except Exception:
+                obs.record_ipc_loss("IPC_CORRUPT")
+                return True
+            obs.record_child_snapshot(raw_bytes)
+            return True
+        obs.record_ipc_loss("IPC_UNAVAILABLE")
+        return True
+    except Exception:
+        try:
+            obs.record_ipc_loss("IPC_CORRUPT")
+        except Exception:
+            pass
+        return True
+
+
 class KafkaBroker:
     """No subscribe, auto-commit, group rebalancing or implicit offset reset."""
 
-    def __init__(self, bootstrap_servers: str):
+    def __init__(self, bootstrap_servers: str, *, observer: Any | None = None):
         self.bootstrap_servers = bootstrap_servers
         self.consumer: AIOKafkaConsumer | None = None
         self.admin: AIOKafkaAdminClient | None = None
         self.tp: TopicPartition | None = None
+        self.observer = observer
 
     async def start(self, plan: ControlledRCAInvocation) -> int:
         self.admin = AIOKafkaAdminClient(bootstrap_servers=self.bootstrap_servers)
@@ -248,11 +312,53 @@ class KafkaBroker:
             raise RuntimeContractError(RuntimeReason.INPUT_REJECTED)
         return records[0] if records else None
 
-    async def commit(self, next_offset: int) -> None:
-        self._assignment()
-        assert self.consumer is not None
-        await self.consumer.commit({self.tp: next_offset})
-        self._assignment()
+    async def commit(
+        self,
+        next_offset: int,
+        *,
+        attempt_number: int = 1,
+        observer: Any | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: Any | None = None,
+    ) -> None:
+        from app.rca.observability import active_observer, safe_merge_provenance
+
+        obs = active_observer(
+            observer if observer is not None else getattr(self, "observer", None)
+        )
+        if obs is None:
+            self._assignment()
+            assert self.consumer is not None
+            await self.consumer.commit({self.tp: next_offset})
+            self._assignment()
+            return
+
+        prov = safe_merge_provenance(observation_provenance)
+        with obs.operation(
+            "runtime.offset_commit_attempt",
+            route="RUNTIME_OFFSET_COMMIT",
+            provenance=prov,
+            parent_operation_id=parent_operation_id,
+            attempt_number=attempt_number if attempt_number >= 1 else 1,
+            network_send_started=False,
+        ) as span:
+            try:
+                self._assignment()
+                assert self.consumer is not None
+                span.set_fields(network_send_started=True)
+                await self.consumer.commit({self.tp: next_offset})
+                self._assignment()
+            except BaseException as exc:
+                try:
+                    code, rec = _classify_runtime_exception(exc)
+                    span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise
+            try:
+                span.set_fields(reported_failure_count=0)
+            except Exception:
+                pass
 
     async def close(self) -> None:
         # Handles remain available if either stop fails or is cancelled.
@@ -271,6 +377,9 @@ class KafkaBroker:
                 failure = failure or exc
         if failure is not None:
             raise failure
+
+
+_KAFKA_BROKER_COMMIT_FN = KafkaBroker.commit
 
 
 class IsolatedDeliveryWorker:
@@ -292,8 +401,12 @@ class IsolatedDeliveryWorker:
         self.progress: dict[str, int] = {}
         self._sequence = 0
         self._spawn_task: asyncio.Task[asyncio.subprocess.Process] | None = None
+        self.observer: Any | None = None
+        self._last_delivery_observation_received: bool = False
 
     async def start(self) -> None:
+        from app.rca.observability import active_observer
+
         paths = [
             str(self.repository / "backend"),
             sysconfig.get_path("purelib"),
@@ -320,15 +433,17 @@ class IsolatedDeliveryWorker:
         )
         self.process = await asyncio.shield(self._spawn_task)
         self.stderr_task = asyncio.create_task(self._discard_stderr())
-        await self._request(
-            dict(
-                action="initialize",
-                config=self.config,
-                plan=self.plan.model_dump(mode="json"),
-                bundle=self.bundle.model_dump(mode="json"),
-                repository=str(self.repository),
-            )
+        init_payload: dict[str, Any] = dict(
+            action="initialize",
+            config=self.config,
+            plan=self.plan.model_dump(mode="json"),
+            bundle=self.bundle.model_dump(mode="json"),
+            repository=str(self.repository),
         )
+        obs = active_observer(getattr(self, "observer", None))
+        if obs is not None:
+            init_payload["observer_config"] = obs.config.model_dump(mode="json")
+        await self._request(init_payload)
 
     async def check_readiness(self) -> dict[str, Any]:
         return await self._request(dict(action="readiness"))
@@ -360,11 +475,17 @@ class IsolatedDeliveryWorker:
             raise RuntimeContractError(RuntimeReason.INVALID_CONTRACT)
 
     async def _request(self, value: dict[str, Any]) -> dict[str, Any]:
+        from app.rca.observability import active_observer
+
         assert (
             self.process is not None
             and self.process.stdin is not None
             and self.process.stdout is not None
         )
+        is_delivery = value.get("action") == "delivery"
+        if is_delivery:
+            self._last_delivery_observation_received = False
+        obs = active_observer(getattr(self, "observer", None)) if is_delivery else None
         raw = _json(value)
         if len(raw) > MAX_IPC_BYTES:
             raise RuntimeContractError(RuntimeReason.LIMIT_EXCEEDED)
@@ -380,6 +501,10 @@ class IsolatedDeliveryWorker:
                 continue
             if message.get("event") != "RESULT":
                 raise RuntimeContractError(RuntimeReason.INVALID_CONTRACT)
+            if obs is not None:
+                self._last_delivery_observation_received = _ingest_child_observation(
+                    obs, message
+                )
             if message.get("error"):
                 try:
                     reason = RuntimeReason(message["error"])
@@ -458,6 +583,9 @@ class RuntimeExecution:
     counters_finalized: bool
 
 
+_ISOLATED_WORKER_CLS = IsolatedDeliveryWorker
+
+
 class ControlledRCARuntime:
     def __init__(
         self,
@@ -466,17 +594,58 @@ class ControlledRCARuntime:
         lock_directory: Path,
         bootstrap_servers: str,
         worker_config: Mapping[str, Any],
+        observer: Any | None = None,
     ):
         self.repository = repository.resolve()
         self.lock_directory = lock_directory
         self.bootstrap_servers = bootstrap_servers
         self.worker_config = dict(worker_config)
+        self.observer = observer
         self.resources: list[OwnedResource] = []
         self.pending: list[PendingOperation] = []
         self._running = False
         self._worker: IsolatedDeliveryWorker | None = None
 
-    async def close(self, *, deadline: float | None = None) -> bool:
+    async def close(
+        self,
+        *,
+        deadline: float | None = None,
+        observer: Any | None = None,
+        observation_provenance: Any | None = None,
+    ) -> bool:
+        """Observe native close once; sink drain is never business shutdown work."""
+        from app.rca.observability import (
+            active_observer,
+            default_unauthenticated_provenance,
+        )
+
+        obs = active_observer(
+            observer if observer is not None else getattr(self, "observer", None)
+        )
+        if obs is None:
+            return await self._close_resources(deadline=deadline)
+        end = (
+            deadline if deadline is not None else asyncio.get_running_loop().time() + 5
+        )
+        provenance = (
+            observation_provenance
+            if observation_provenance is not None
+            else default_unauthenticated_provenance()
+        )
+        with obs.operation(
+            "runtime.close", route="RUNTIME_CLOSE", provenance=provenance
+        ) as span:
+            result = await self._close_resources(deadline=end)
+            # Native False means cleanup is still pending, not a newly raised
+            # RCAFailure. Keep that return and its native ownership unchanged.
+            span.set_fields(
+                business_reason="CLEANUP_COMPLETE" if result else "CLEANUP_PENDING"
+            )
+            if result:
+                span.set_fields(reported_failure_count=0)
+            return result
+
+    async def _close_resources(self, *, deadline: float | None = None) -> bool:
         end = (
             deadline if deadline is not None else asyncio.get_running_loop().time() + 5
         )
@@ -530,7 +699,17 @@ class ControlledRCARuntime:
         descriptors: Mapping[int, Mapping[str, Any]],
         read_authorization_verifier: Callable[..., bool],
         actual_host_id: str | None = None,
+        observer: Any | None = None,
     ) -> RuntimeExecution:
+        from app.rca.observability import (
+            active_observer,
+            merge_provenance_from_delivery_pin,
+            safe_merge_provenance,
+        )
+
+        active_obs = active_observer(
+            observer if observer is not None else getattr(self, "observer", None)
+        )
         if self._running or any(not r.closed for r in self.resources) or self.pending:
             raise RuntimeContractError(RuntimeReason.CLEANUP_PENDING)
         validate_source_bundle(self.repository, bundle)
@@ -584,6 +763,8 @@ class ControlledRCARuntime:
         worker = IsolatedDeliveryWorker(
             self.repository, self.worker_config, owned, bundle
         )
+        if active_obs is not None and isinstance(worker, _ISOLATED_WORKER_CLS):
+            worker.observer = active_obs
         self._worker = worker
 
         async def wait(op, name, until=active):
@@ -690,6 +871,13 @@ class ControlledRCARuntime:
                         raise RuntimeContractError(RuntimeReason.READ_LINEAGE_MISMATCH)
                     validate_source_bundle(self.repository, bundle)
                 except Exception as exc:
+                    if active_obs is not None and isinstance(
+                        worker, _ISOLATED_WORKER_CLS
+                    ):
+                        if not getattr(
+                            worker, "_last_delivery_observation_received", False
+                        ):
+                            active_obs.record_ipc_loss("IPC_UNAVAILABLE")
                     reason = (
                         exc.reason
                         if isinstance(exc, RuntimeContractError)
@@ -725,9 +913,72 @@ class ControlledRCARuntime:
                     loop.time() + owned.limits.offset_commit_total_timeout_seconds,
                 )
                 settled = False
+                commit_prov = None
+                if active_obs is not None:
+                    commit_extra: dict[str, Any] = {
+                        "tenant_id": str(pin.source.tenant_id),
+                        "environment": pin.source.environment,
+                        "incident_id": str(pin.source.incident_id),
+                        "incident_revision": pin.source.incident_revision,
+                        "incident_revision_fingerprint": pin.source.incident_revision_fingerprint,
+                        "handoff_fingerprint": pin.source.handoff_fingerprint,
+                    }
+                    if result.request_id is not None:
+                        commit_extra["request_id"] = str(result.request_id)
+                    if result.analysis_id is not None:
+                        commit_extra["analysis_id"] = str(result.analysis_id)
+                    commit_prov = safe_merge_provenance(
+                        merge_provenance_from_delivery_pin(
+                            pin, invocation_id=str(owned.invocation_id)
+                        ),
+                        **commit_extra,
+                    )
                 for attempt in range(owned.limits.max_offset_commit_attempts):
                     try:
-                        await wait(broker.commit(target), "consumer", commit_end)
+                        if active_obs is None:
+                            await wait(broker.commit(target), "consumer", commit_end)
+                        elif (
+                            getattr(type(broker), "commit", None)
+                            is _KAFKA_BROKER_COMMIT_FN
+                        ):
+                            await wait(
+                                broker.commit(
+                                    target,
+                                    attempt_number=attempt + 1,
+                                    observer=active_obs,
+                                    observation_provenance=commit_prov,
+                                ),
+                                "consumer",
+                                commit_end,
+                            )
+                        else:
+                            assert commit_prov is not None
+                            with active_obs.operation(
+                                "runtime.offset_commit_attempt",
+                                route="RUNTIME_OFFSET_COMMIT",
+                                provenance=commit_prov,
+                                attempt_number=attempt + 1,
+                                network_send_started=True,
+                            ) as commit_span:
+                                try:
+                                    await wait(
+                                        broker.commit(target), "consumer", commit_end
+                                    )
+                                except BaseException as commit_exc:
+                                    try:
+                                        c_code, c_rec = _classify_runtime_exception(
+                                            commit_exc
+                                        )
+                                        commit_span.classify_failure(
+                                            failure_code=c_code, recoverable=c_rec
+                                        )
+                                    except Exception:
+                                        pass
+                                    raise
+                                try:
+                                    commit_span.set_fields(reported_failure_count=0)
+                                except Exception:
+                                    pass
                         tracker.record_committed({tp: target})
                         confirmed = target
                         settled = True
@@ -789,7 +1040,18 @@ class ControlledRCARuntime:
                 status = "DEADLINE_EXCEEDED"
                 deadline_exceeded = True
         finally:
-            clean = await self.close(deadline=end)
+            if active_obs is None:
+                clean = await self.close(deadline=end)
+            else:
+                clean = await self.close(
+                    deadline=end,
+                    observer=active_obs,
+                    observation_provenance=safe_merge_provenance(
+                        tenant_id=str(owned.trusted_tenant_id),
+                        environment=owned.trusted_environment,
+                        run_id=str(owned.invocation_id),
+                    ),
+                )
             self._running = False
         # Finalize any progress drained from a killed worker before reporting it.
         if results and not results[-1].offset_commit_eligible:
@@ -856,6 +1118,8 @@ class _SQLDeliveryExecutor:
         plan: ControlledRCAInvocation,
         bundle: RuntimeSourceBundle,
         repository: Path,
+        *,
+        observer: Any | None = None,
     ):
         from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
         from app.rca.read_contracts import (
@@ -911,6 +1175,7 @@ class _SQLDeliveryExecutor:
         self.engines = []
         self.http = None
         self.topology = None
+        self.observer = observer
         for field_name in ("postgres_url", "read_postgres_url"):
             if type(config[field_name]) is not str or len(config[field_name]) > 4096:  # noqa: E721
                 raise RuntimeContractError(RuntimeReason.AUTHORITY_REJECTED)
@@ -969,6 +1234,10 @@ class _SQLDeliveryExecutor:
         pin: RuntimeDeliveryPin,
         descriptor: dict[str, Any],
         progress: Callable[[str], None],
+        *,
+        observer: Any | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: Any | None = None,
     ) -> RuntimeDeliveryResult:
         from decimal import Decimal
         from sqlalchemy import select
@@ -1009,211 +1278,92 @@ class _SQLDeliveryExecutor:
             build_runtime_checkpoint_payload,
             RuntimeCheckpointError,
         )
+        from app.rca.observability import (
+            active_observer,
+            merge_provenance_from_delivery_pin,
+            observe_validate_rca_input,
+            provenance_from_validated_input,
+            safe_merge_provenance,
+        )
         from app.rca.runtime_contracts import (
             RuntimeCheckpointPins,
         )
-        from app.rca.serialization import validate_rca_input
         from app.rca.service import (
             RCAPersistenceService,
             build_delivery_admission_command,
             RCALifecycleExecutionError,
         )
 
-        if set(descriptor) != {
-            "snapshot",
-            "correlation_config",
-            "blast_policy",
-            "rca_policy",
-        }:
-            raise RuntimeContractError(RuntimeReason.TRUTH_BOUNDARY_REJECTED)
-        snapshot = TopologySnapshot.model_validate_json(_json(descriptor["snapshot"]))
-        correlation = CorrelationConfig.model_validate_json(
-            _json(descriptor["correlation_config"])
+        active_obs = active_observer(
+            observer if observer is not None else getattr(self, "observer", None)
         )
-        blast = BlastRadiusPolicy.model_validate_json(_json(descriptor["blast_policy"]))
-        policy = RCAPolicyConfig.model_validate_json(_json(descriptor["rca_policy"]))
-        if (
-            compute_correlation_config_fingerprint(correlation)
-            != pin.correlation_config_fingerprint
-            or hashlib.sha256(_json(blast.model_dump(mode="json"))).hexdigest()
-            != pin.blast_policy_fingerprint
-            or compute_policy_fingerprint(policy) != pin.execution.policy_fingerprint
-        ):
-            raise RuntimeContractError(RuntimeReason.INPUT_REJECTED)
-        structural = decode_incident_publication_structural(
-            raw_key=record.key,
-            raw_value=record.value,
-            headers=record.headers,
-            require_canonical_bytes=True,
-        )
-        reference = structural.handoff.topology_context.topology_snapshot
-        # Execution headers are bound by the independently authenticated complete
-        # wire digest; they are never used as tenant/operator authorization.
-        publication = validate_incident_publication(
-            raw_key=record.key,
-            raw_value=record.value,
-            headers=record.headers,
-            snapshot=snapshot,
-            expected_topology=reference,
-            expected_blast_radius_policy=blast,
-            expected_correlation_config=correlation,
-            expected_execution_context=structural.execution_context,
-            expected_producer_version=pin.expected_producer_version,
-            expected_tenant_id=pin.source.tenant_id,
-            require_canonical_bytes=True,
-        )
-        source = pin.source
-        rca_input = validate_rca_input(
-            raw_handoff=serialize_phase5_handoff(publication.handoff),
-            expected_tenant_id=source.tenant_id,
-            expected_environment=source.environment,
-            expected_incident_id=source.incident_id,
-            expected_revision=source.incident_revision,
-            expected_revision_fingerprint=source.incident_revision_fingerprint,
-            expected_handoff_fingerprint=source.handoff_fingerprint,
-            snapshot=snapshot,
-            expected_topology=reference,
-            expected_blast_policy=blast,
-            execution=pin.execution,
-        )
-        if (
-            rca_input.source != source
-            or publication.event_id != pin.publication_event_id
-        ):
-            raise RuntimeContractError(RuntimeReason.INPUT_REJECTED)
-        scope = CallerScopeBinding(
-            trusted_tenant_id=source.tenant_id,
-            trusted_environment=source.environment,
-            expected_incident_id=source.incident_id,
-            expected_incident_revision=source.incident_revision,
-            expected_incident_revision_fingerprint=source.incident_revision_fingerprint,
-            expected_handoff_fingerprint=source.handoff_fingerprint,
-        )
-        request_id = derive_request_id(
-            DeliveryRequestIdentity(
-                tenant_id=source.tenant_id,
-                environment=source.environment,
-                publication_event_id=publication.event_id,
+
+        async def _execute_body(
+            delivery_span: Any | None,
+            delivery_prov: Any | None,
+        ) -> RuntimeDeliveryResult:
+            if set(descriptor) != {
+                "snapshot",
+                "correlation_config",
+                "blast_policy",
+                "rca_policy",
+            }:
+                raise RuntimeContractError(RuntimeReason.TRUTH_BOUNDARY_REJECTED)
+            snapshot = TopologySnapshot.model_validate_json(
+                _json(descriptor["snapshot"])
             )
-        )
-        state: dict[str, Any] = {}
-        async with self.sf() as session, session.begin():
-            base = SqlAlchemyRCARepository(session, source.tenant_id)
-            await base.verify_runtime_role_and_isolation()
-            await base.bind_tenant_context()
-            await base.verify_phase4_anchor(scope)
-            intent = await session.scalar(
-                select(IncidentPublicationIntentRecord).where(
-                    IncidentPublicationIntentRecord.tenant_id == source.tenant_id,
-                    IncidentPublicationIntentRecord.incident_id == source.incident_id,
-                    IncidentPublicationIntentRecord.revision
-                    == Decimal(source.incident_revision),
-                )
+            correlation = CorrelationConfig.model_validate_json(
+                _json(descriptor["correlation_config"])
+            )
+            blast = BlastRadiusPolicy.model_validate_json(
+                _json(descriptor["blast_policy"])
+            )
+            policy = RCAPolicyConfig.model_validate_json(
+                _json(descriptor["rca_policy"])
             )
             if (
-                intent is None
-                or bytes(intent.aggregate_payload)
-                != serialize_incident_aggregate(publication.incident)
-                or intent.intent_time != publication.payload.intent_time
+                compute_correlation_config_fingerprint(correlation)
+                != pin.correlation_config_fingerprint
+                or hashlib.sha256(_json(blast.model_dump(mode="json"))).hexdigest()
+                != pin.blast_policy_fingerprint
+                or compute_policy_fingerprint(policy)
+                != pin.execution.policy_fingerprint
             ):
                 raise RuntimeContractError(RuntimeReason.INPUT_REJECTED)
-            previous = await base.load_request(
-                request_id=request_id, caller_scope=scope
+            structural = decode_incident_publication_structural(
+                raw_key=record.key,
+                raw_value=record.value,
+                headers=record.headers,
+                require_canonical_bytes=True,
             )
-        digest = hashlib.sha256(serialize_runtime_contract(self.bundle)).hexdigest()
-        if previous is not None:
-            if (
-                previous.rca_input.source != source
-                or previous.rca_input.execution != pin.execution
-            ):
-                raise RuntimeContractError(RuntimeReason.EXECUTION_PIN_MISMATCH)
-            rca_input = previous.rca_input
-        terminal = (
-            previous is not None and previous.request_state in TERMINAL_REQUEST_STATES
-        )
-        if not terminal and rca_input.execution.executed_source_bundle_sha256 != digest:
-            raise RuntimeContractError(RuntimeReason.EXECUTION_PIN_MISMATCH)
-
-        async def checkpoint():
-            async with self.sf() as session, session.begin():
-                base = SqlAlchemyRCARepository(session, source.tenant_id)
-                await base.verify_runtime_role_and_isolation()
-                await base.bind_tenant_context()
-                req = await base.load_request(request_id=request_id, caller_scope=scope)
-                if req is None or req.bound_context_fingerprint is None:
-                    raise RuntimeCheckpointError("RESTART_BINDING_MISSING")
-                assembly_fp = await session.scalar(
-                    select(RCARuntimeCheckpointRecord.assembly_fingerprint).where(
-                        RCARuntimeCheckpointRecord.tenant_id == source.tenant_id,
-                        RCARuntimeCheckpointRecord.request_id == request_id,
-                    )
-                )
-                if assembly_fp is None:
-                    raise RuntimeCheckpointError("RESTART_BINDING_MISSING")
-                # Assembly digest is authoritative immutable PG metadata, while
-                # scope/execution/original-wire pins are independently supplied.
-                pins = RuntimeCheckpointPins(
-                    request_id,
-                    source,
-                    req.bound_context_fingerprint,
-                    assembly_fp,
-                    req.rca_input.execution,
-                    pin.wire,
-                )
-                repo = SqlAlchemyRuntimeCheckpointRepository(
-                    session, source.tenant_id, expected=pins
-                )
-                retained = await repo.load_runtime_checkpoint(
-                    request_id=request_id, caller_scope=scope
-                )
-                state["pins"] = pins
-                return retained, pins
-
-        if (
-            previous is not None
-            and previous.bound_context_fingerprint is not None
-            and not terminal
-        ):
-            await checkpoint()
-
-        def factory(session, tenant):
-            if "pins" not in state:
-                return SqlAlchemyRCARepository(session, tenant)
-            return SqlAlchemyRuntimeCheckpointRepository(
-                session, tenant, expected=state["pins"], payload=state.get("payload")
+            reference = structural.handoff.topology_context.topology_snapshot
+            # Execution headers are bound by the independently authenticated complete
+            # wire digest; they are never used as tenant/operator authorization.
+            publication = validate_incident_publication(
+                raw_key=record.key,
+                raw_value=record.value,
+                headers=record.headers,
+                snapshot=snapshot,
+                expected_topology=reference,
+                expected_blast_radius_policy=blast,
+                expected_correlation_config=correlation,
+                expected_execution_context=structural.execution_context,
+                expected_producer_version=pin.expected_producer_version,
+                expected_tenant_id=pin.source.tenant_id,
+                require_canonical_bytes=True,
             )
-
-        service = RCAPersistenceService(
-            self.sf, default_lease_seconds=35, repository_factory=factory
-        )
-
-        async def provide(admitted):
-            progress("CONTEXT")
-            if not all(
-                self.config.get(k)
-                for k in (
-                    "neo4j_uri",
-                    "neo4j_user",
-                    "neo4j_password",
-                    "metrics_url",
-                    "logs_url",
+            if delivery_span is not None and delivery_prov is not None:
+                plan_obj = getattr(self, "plan", None)
+                delivery_prov = merge_provenance_from_delivery_pin(
+                    pin,
+                    invocation_id=(
+                        str(plan_obj.invocation_id) if plan_obj is not None else None
+                    ),
+                    base=delivery_prov,
                 )
-            ):
-                raise RCALifecycleExecutionError(
-                    stage="CONTEXT", code=FailureCode.CONTEXT_FAILURE, recoverable=True
-                )
-            if self.http is None:
-                self.http = httpx.AsyncClient(follow_redirects=False)
-            if self.topology is None:
-                self.topology = Neo4jTopologyProvider(
-                    uri=self.config["neo4j_uri"],
-                    username=self.config["neo4j_user"],
-                    password=self.config["neo4j_password"],
-                    database=self.config.get("neo4j_database"),
-                    topology_id=source.topology.topology_id,
-                    topology_version=source.topology.topology_version,
-                )
-            request = RCAContextAssemblyRequest(
+                delivery_span.bind(delivery_prov)
+            source = pin.source
+            rca_input = observe_validate_rca_input(
                 raw_handoff=serialize_phase5_handoff(publication.handoff),
                 expected_tenant_id=source.tenant_id,
                 expected_environment=source.environment,
@@ -1221,132 +1371,562 @@ class _SQLDeliveryExecutor:
                 expected_revision=source.incident_revision,
                 expected_revision_fingerprint=source.incident_revision_fingerprint,
                 expected_handoff_fingerprint=source.handoff_fingerprint,
+                snapshot=snapshot,
                 expected_topology=reference,
                 expected_blast_policy=blast,
-                execution=admitted.execution,
-                policy=policy,
-            )
-            assembly = await assemble_rca_context(
-                request=request,
-                providers=RCAContextProviders(
-                    topology=PinnedTopologySource(provider=self.topology),
-                    metrics=ScopedMetricReader(
-                        self.config["metrics_url"], client=self.http
-                    ),
-                    logs=ScopedEvidenceReader(
-                        self.config["logs_url"],
-                        user=self.config.get("logs_user"),
-                        password=self.config.get("logs_password"),
-                        client=self.http,
-                    ),
-                    changes=ScopedEvidenceReader(
-                        self.config["logs_url"],
-                        user=self.config.get("logs_user"),
-                        password=self.config.get("logs_password"),
-                        client=self.http,
-                    ),
+                execution=pin.execution,
+                observer=active_obs,
+                operation="input.validate_delivery",
+                route="INPUT_VALIDATE_DELIVERY",
+                parent_operation_id=(
+                    delivery_span.operation_id
+                    if delivery_span is not None
+                    else parent_operation_id
                 ),
-                remaining_query_budget_seconds=min(
-                    10, self.plan.limits.provider_query_budget_seconds
-                ),
-                remaining_run_deadline_seconds=self.plan.limits.per_delivery_deadline_seconds,
+                provenance=delivery_prov,
             )
-            if any(f.recoverable for f in assembly.failures):
-                raise RCALifecycleExecutionError(
-                    stage="CONTEXT", code=FailureCode.CONTEXT_FAILURE, recoverable=True
+            if (
+                rca_input.source != source
+                or publication.event_id != pin.publication_event_id
+            ):
+                raise RuntimeContractError(RuntimeReason.INPUT_REJECTED)
+            scope = CallerScopeBinding(
+                trusted_tenant_id=source.tenant_id,
+                trusted_environment=source.environment,
+                expected_incident_id=source.incident_id,
+                expected_incident_revision=source.incident_revision,
+                expected_incident_revision_fingerprint=source.incident_revision_fingerprint,
+                expected_handoff_fingerprint=source.handoff_fingerprint,
+            )
+            request_id = derive_request_id(
+                DeliveryRequestIdentity(
+                    tenant_id=source.tenant_id,
+                    environment=source.environment,
+                    publication_event_id=publication.event_id,
                 )
-            payload = build_runtime_checkpoint_payload(assembly=assembly, wire=record)
-            state.update(
-                payload=payload,
-                pins=RuntimeCheckpointPins(
-                    request_id,
-                    source,
-                    assembly.context.context_fingerprint,
-                    payload.assembly_fingerprint,
-                    admitted.execution,
-                    pin.wire,
-                ),
             )
-            return assembly.context
-
-        async def compute(value):
-            progress("COMPUTATION")
-            retained, pins = await checkpoint()
-            validate_source_bundle(self.repository, self.bundle)
-            out = compute_analysis(
-                value,
-                checkpoint=retained,
-                expected=pins,
-                executed_source_bundle_sha256=digest,
-            )
-            validate_source_bundle(self.repository, self.bundle)
-            return out
-
-        outcome = await service.execute_delivery_lifecycle(
-            command=build_delivery_admission_command(
-                publication_event_id=publication.event_id,
-                rca_input=rca_input,
-            ),
-            caller_scope=scope,
-            context_provider=provide,
-            analysis_computer=compute,
-            lease_seconds=35,
-        )
-        result_outcome = DeliveryOutcome(outcome.outcome.value)
-        analysis = outcome.analysis
-        registration = outcome.registration
-        if (
-            analysis is None
-            and outcome.request.analysis_id is not None
-            and registration is None
-        ):
-            registration = await service.load_analysis(
-                tenant_id=source.tenant_id,
-                analysis_id=outcome.request.analysis_id,
-                caller_scope=scope,
-            )
-            if registration is None:
-                raise RuntimeContractError(RuntimeReason.READ_LINEAGE_MISMATCH)
-        if analysis is not None:
-            eligible_handoff = await self.verify_durable_result(analysis, scope)
-            if analysis.status.value == "FAILED":
-                result_outcome = DeliveryOutcome.TERMINAL_FAILED_COMMITTED
-            elif not eligible_handoff:
-                result_outcome = (
-                    DeliveryOutcome.HANDOFF_INELIGIBLE_AFTER_TERMINAL_RESULT
+            if delivery_span is not None and delivery_prov is not None:
+                delivery_prov = safe_merge_provenance(
+                    provenance_from_validated_input(rca_input, base=delivery_prov),
+                    request_id=str(request_id),
                 )
-        return RuntimeDeliveryResult(
-            coordinate=record.coordinate,
-            outcome=result_outcome,
-            request_id=outcome.request.request_id,
-            analysis_id=analysis.analysis_id
-            if analysis is not None
-            else outcome.request.analysis_id,
-            generation=analysis.generation
-            if analysis is not None
-            else registration.generation
-            if registration
-            else None,
-            result_fingerprint=analysis.result_fingerprint
-            if analysis is not None
-            else None,
-            terminal_analysis_status=analysis.status if analysis is not None else None,
-            offset_commit_eligible=analysis is not None,
-            context_queries=outcome.context_queries,
-            computation_invocations=outcome.computation_invocations,
-        )
+                delivery_span.bind(delivery_prov)
+            state: dict[str, Any] = {}
 
-    async def verify_durable_result(self, analysis, scope) -> bool:
+            async def _run_delivery_tx(session: Any) -> Any:
+                async with session.begin():
+                    base = SqlAlchemyRCARepository(session, source.tenant_id)
+                    await base.verify_runtime_role_and_isolation()
+                    await base.bind_tenant_context()
+                    await base.verify_phase4_anchor(scope)
+                    intent = await session.scalar(
+                        select(IncidentPublicationIntentRecord).where(
+                            IncidentPublicationIntentRecord.tenant_id
+                            == source.tenant_id,
+                            IncidentPublicationIntentRecord.incident_id
+                            == source.incident_id,
+                            IncidentPublicationIntentRecord.revision
+                            == Decimal(source.incident_revision),
+                        )
+                    )
+                    if (
+                        intent is None
+                        or bytes(intent.aggregate_payload)
+                        != serialize_incident_aggregate(publication.incident)
+                        or intent.intent_time != publication.payload.intent_time
+                    ):
+                        raise RuntimeContractError(RuntimeReason.INPUT_REJECTED)
+                    return await base.load_request(
+                        request_id=request_id, caller_scope=scope
+                    )
+
+            async with self.sf() as session:
+                if active_obs is not None and delivery_prov is not None:
+                    with active_obs.operation(
+                        "runtime.transaction",
+                        route="RUNTIME_DELIVERY_TRANSACTION",
+                        provenance=delivery_prov,
+                        parent_operation_id=(
+                            delivery_span.operation_id
+                            if delivery_span is not None
+                            else parent_operation_id
+                        ),
+                    ) as tx_span:
+                        try:
+                            previous = await _run_delivery_tx(session)
+                        except BaseException as tx_exc:
+                            try:
+                                t_code, t_rec = _classify_runtime_exception(tx_exc)
+                                tx_span.classify_failure(
+                                    failure_code=t_code, recoverable=t_rec
+                                )
+                            except Exception:
+                                pass
+                            raise
+                else:
+                    previous = await _run_delivery_tx(session)
+
+            digest = hashlib.sha256(serialize_runtime_contract(self.bundle)).hexdigest()
+            if previous is not None:
+                if (
+                    previous.rca_input.source != source
+                    or previous.rca_input.execution != pin.execution
+                ):
+                    raise RuntimeContractError(RuntimeReason.EXECUTION_PIN_MISMATCH)
+                rca_input = previous.rca_input
+            terminal = (
+                previous is not None
+                and previous.request_state in TERMINAL_REQUEST_STATES
+            )
+            if (
+                not terminal
+                and rca_input.execution.executed_source_bundle_sha256 != digest
+            ):
+                raise RuntimeContractError(RuntimeReason.EXECUTION_PIN_MISMATCH)
+
+            async def checkpoint():
+                async def _run_ckpt_tx(session: Any):
+                    async with session.begin():
+                        base = SqlAlchemyRCARepository(session, source.tenant_id)
+                        await base.verify_runtime_role_and_isolation()
+                        await base.bind_tenant_context()
+                        req = await base.load_request(
+                            request_id=request_id, caller_scope=scope
+                        )
+                        if req is None or req.bound_context_fingerprint is None:
+                            raise RuntimeCheckpointError("RESTART_BINDING_MISSING")
+                        assembly_fp = await session.scalar(
+                            select(
+                                RCARuntimeCheckpointRecord.assembly_fingerprint
+                            ).where(
+                                RCARuntimeCheckpointRecord.tenant_id
+                                == source.tenant_id,
+                                RCARuntimeCheckpointRecord.request_id == request_id,
+                            )
+                        )
+                        if assembly_fp is None:
+                            raise RuntimeCheckpointError("RESTART_BINDING_MISSING")
+                        # Assembly digest is authoritative immutable PG metadata, while
+                        # scope/execution/original-wire pins are independently supplied.
+                        pins = RuntimeCheckpointPins(
+                            request_id,
+                            source,
+                            req.bound_context_fingerprint,
+                            assembly_fp,
+                            req.rca_input.execution,
+                            pin.wire,
+                        )
+                        repo = SqlAlchemyRuntimeCheckpointRepository(
+                            session, source.tenant_id, expected=pins
+                        )
+                        retained = await repo.load_runtime_checkpoint(
+                            request_id=request_id, caller_scope=scope
+                        )
+                        state["pins"] = pins
+                        return retained, pins
+
+                nonlocal delivery_prov
+                async with self.sf() as session:
+                    if active_obs is not None and delivery_prov is not None:
+                        with active_obs.operation(
+                            "runtime.transaction",
+                            route="RUNTIME_CHECKPOINT_TRANSACTION",
+                            provenance=delivery_prov,
+                            parent_operation_id=(
+                                delivery_span.operation_id
+                                if delivery_span is not None
+                                else parent_operation_id
+                            ),
+                        ) as ck_span:
+                            try:
+                                retained, pins = await _run_ckpt_tx(session)
+                            except BaseException as ck_exc:
+                                try:
+                                    c_code, c_rec = _classify_runtime_exception(ck_exc)
+                                    ck_span.classify_failure(
+                                        failure_code=c_code, recoverable=c_rec
+                                    )
+                                except Exception:
+                                    pass
+                                raise
+                            try:
+                                delivery_prov = safe_merge_provenance(
+                                    delivery_prov,
+                                    context_fingerprint=pins.context_fingerprint,
+                                )
+                                ck_span.bind(delivery_prov)
+                                if delivery_span is not None:
+                                    delivery_span.bind(delivery_prov)
+                            except Exception:
+                                pass
+                            return retained, pins
+                    return await _run_ckpt_tx(session)
+
+            if (
+                previous is not None
+                and previous.bound_context_fingerprint is not None
+                and not terminal
+            ):
+                await checkpoint()
+
+            def factory(session, tenant):
+                if "pins" not in state:
+                    return SqlAlchemyRCARepository(session, tenant)
+                return SqlAlchemyRuntimeCheckpointRepository(
+                    session,
+                    tenant,
+                    expected=state["pins"],
+                    payload=state.get("payload"),
+                )
+
+            if active_obs is not None:
+                service = RCAPersistenceService(
+                    self.sf,
+                    default_lease_seconds=35,
+                    repository_factory=factory,
+                    observer=active_obs,
+                )
+            else:
+                service = RCAPersistenceService(
+                    self.sf,
+                    default_lease_seconds=35,
+                    repository_factory=factory,
+                )
+
+            async def provide(admitted):
+                nonlocal delivery_prov
+                progress("CONTEXT")
+                if not all(
+                    self.config.get(k)
+                    for k in (
+                        "neo4j_uri",
+                        "neo4j_user",
+                        "neo4j_password",
+                        "metrics_url",
+                        "logs_url",
+                    )
+                ):
+                    raise RCALifecycleExecutionError(
+                        stage="CONTEXT",
+                        code=FailureCode.CONTEXT_FAILURE,
+                        recoverable=True,
+                    )
+                if self.http is None:
+                    self.http = httpx.AsyncClient(follow_redirects=False)
+                if self.topology is None:
+                    self.topology = Neo4jTopologyProvider(
+                        uri=self.config["neo4j_uri"],
+                        username=self.config["neo4j_user"],
+                        password=self.config["neo4j_password"],
+                        database=self.config.get("neo4j_database"),
+                        topology_id=source.topology.topology_id,
+                        topology_version=source.topology.topology_version,
+                    )
+                request = RCAContextAssemblyRequest(
+                    raw_handoff=serialize_phase5_handoff(publication.handoff),
+                    expected_tenant_id=source.tenant_id,
+                    expected_environment=source.environment,
+                    expected_incident_id=source.incident_id,
+                    expected_revision=source.incident_revision,
+                    expected_revision_fingerprint=source.incident_revision_fingerprint,
+                    expected_handoff_fingerprint=source.handoff_fingerprint,
+                    expected_topology=reference,
+                    expected_blast_policy=blast,
+                    execution=admitted.execution,
+                    policy=policy,
+                )
+                if active_obs is not None:
+                    assembly = await assemble_rca_context(
+                        request=request,
+                        providers=RCAContextProviders(
+                            topology=PinnedTopologySource(provider=self.topology),
+                            metrics=ScopedMetricReader(
+                                self.config["metrics_url"], client=self.http
+                            ),
+                            logs=ScopedEvidenceReader(
+                                self.config["logs_url"],
+                                user=self.config.get("logs_user"),
+                                password=self.config.get("logs_password"),
+                                client=self.http,
+                            ),
+                            changes=ScopedEvidenceReader(
+                                self.config["logs_url"],
+                                user=self.config.get("logs_user"),
+                                password=self.config.get("logs_password"),
+                                client=self.http,
+                            ),
+                        ),
+                        remaining_query_budget_seconds=min(
+                            10, self.plan.limits.provider_query_budget_seconds
+                        ),
+                        remaining_run_deadline_seconds=self.plan.limits.per_delivery_deadline_seconds,
+                        observer=active_obs,
+                        parent_operation_id=(
+                            delivery_span.operation_id
+                            if delivery_span is not None
+                            else parent_operation_id
+                        ),
+                        observation_provenance=delivery_prov,
+                    )
+                else:
+                    assembly = await assemble_rca_context(
+                        request=request,
+                        providers=RCAContextProviders(
+                            topology=PinnedTopologySource(provider=self.topology),
+                            metrics=ScopedMetricReader(
+                                self.config["metrics_url"], client=self.http
+                            ),
+                            logs=ScopedEvidenceReader(
+                                self.config["logs_url"],
+                                user=self.config.get("logs_user"),
+                                password=self.config.get("logs_password"),
+                                client=self.http,
+                            ),
+                            changes=ScopedEvidenceReader(
+                                self.config["logs_url"],
+                                user=self.config.get("logs_user"),
+                                password=self.config.get("logs_password"),
+                                client=self.http,
+                            ),
+                        ),
+                        remaining_query_budget_seconds=min(
+                            10, self.plan.limits.provider_query_budget_seconds
+                        ),
+                        remaining_run_deadline_seconds=self.plan.limits.per_delivery_deadline_seconds,
+                    )
+                if any(f.recoverable for f in assembly.failures):
+                    raise RCALifecycleExecutionError(
+                        stage="CONTEXT",
+                        code=FailureCode.CONTEXT_FAILURE,
+                        recoverable=True,
+                    )
+                payload = build_runtime_checkpoint_payload(
+                    assembly=assembly, wire=record
+                )
+                state.update(
+                    payload=payload,
+                    pins=RuntimeCheckpointPins(
+                        request_id,
+                        source,
+                        assembly.context.context_fingerprint,
+                        payload.assembly_fingerprint,
+                        admitted.execution,
+                        pin.wire,
+                    ),
+                )
+                if delivery_span is not None and delivery_prov is not None:
+                    try:
+                        delivery_prov = safe_merge_provenance(
+                            delivery_prov,
+                            context_fingerprint=assembly.context.context_fingerprint,
+                        )
+                        delivery_span.bind(delivery_prov)
+                    except Exception:
+                        pass
+                return assembly.context
+
+            async def compute(value):
+                progress("COMPUTATION")
+                retained, pins = await checkpoint()
+                validate_source_bundle(self.repository, self.bundle)
+                if active_obs is not None:
+                    out = compute_analysis(
+                        value,
+                        checkpoint=retained,
+                        expected=pins,
+                        executed_source_bundle_sha256=digest,
+                        observer=active_obs,
+                        parent_operation_id=(
+                            delivery_span.operation_id
+                            if delivery_span is not None
+                            else parent_operation_id
+                        ),
+                        observation_provenance=delivery_prov,
+                    )
+                else:
+                    out = compute_analysis(
+                        value,
+                        checkpoint=retained,
+                        expected=pins,
+                        executed_source_bundle_sha256=digest,
+                    )
+                validate_source_bundle(self.repository, self.bundle)
+                return out
+
+            if active_obs is not None:
+                outcome = await service.execute_delivery_lifecycle(
+                    command=build_delivery_admission_command(
+                        publication_event_id=publication.event_id,
+                        rca_input=rca_input,
+                    ),
+                    caller_scope=scope,
+                    context_provider=provide,
+                    analysis_computer=compute,
+                    lease_seconds=35,
+                    observer=active_obs,
+                    parent_operation_id=(
+                        delivery_span.operation_id
+                        if delivery_span is not None
+                        else parent_operation_id
+                    ),
+                    observation_provenance=delivery_prov,
+                )
+            else:
+                outcome = await service.execute_delivery_lifecycle(
+                    command=build_delivery_admission_command(
+                        publication_event_id=publication.event_id,
+                        rca_input=rca_input,
+                    ),
+                    caller_scope=scope,
+                    context_provider=provide,
+                    analysis_computer=compute,
+                    lease_seconds=35,
+                )
+            result_outcome = DeliveryOutcome(outcome.outcome.value)
+            analysis = outcome.analysis
+            registration = outcome.registration
+            if (
+                analysis is None
+                and outcome.request.analysis_id is not None
+                and registration is None
+            ):
+                registration = await service.load_analysis(
+                    tenant_id=source.tenant_id,
+                    analysis_id=outcome.request.analysis_id,
+                    caller_scope=scope,
+                )
+                if registration is None:
+                    raise RuntimeContractError(RuntimeReason.READ_LINEAGE_MISMATCH)
+            if delivery_span is not None and delivery_prov is not None:
+                try:
+                    extra_d: dict[str, Any] = {}
+                    if outcome.bound_context is not None:
+                        extra_d["context_fingerprint"] = (
+                            outcome.bound_context.context_fingerprint
+                        )
+                    if analysis is not None:
+                        extra_d["analysis_id"] = str(analysis.analysis_id)
+                        extra_d["context_fingerprint"] = (
+                            analysis.identity.context_fingerprint
+                        )
+                    elif outcome.request.analysis_id is not None:
+                        extra_d["analysis_id"] = str(outcome.request.analysis_id)
+                    if extra_d:
+                        delivery_prov = safe_merge_provenance(delivery_prov, **extra_d)
+                        delivery_span.bind(delivery_prov)
+                except Exception:
+                    pass
+            if analysis is not None:
+                if active_obs is not None:
+                    eligible_handoff = await self.verify_durable_result(
+                        analysis,
+                        scope,
+                        observer=active_obs,
+                        parent_operation_id=(
+                            delivery_span.operation_id
+                            if delivery_span is not None
+                            else parent_operation_id
+                        ),
+                        observation_provenance=delivery_prov,
+                    )
+                else:
+                    eligible_handoff = await self.verify_durable_result(analysis, scope)
+                if analysis.status.value == "FAILED":
+                    result_outcome = DeliveryOutcome.TERMINAL_FAILED_COMMITTED
+                elif not eligible_handoff:
+                    result_outcome = (
+                        DeliveryOutcome.HANDOFF_INELIGIBLE_AFTER_TERMINAL_RESULT
+                    )
+            if delivery_span is not None:
+                try:
+                    delivery_span.set_fields(
+                        business_reason=result_outcome.value,
+                        reported_failure_count=1 if outcome.failure is not None else 0,
+                    )
+                except Exception:
+                    pass
+            return RuntimeDeliveryResult(
+                coordinate=record.coordinate,
+                outcome=result_outcome,
+                request_id=outcome.request.request_id,
+                analysis_id=analysis.analysis_id
+                if analysis is not None
+                else outcome.request.analysis_id,
+                generation=analysis.generation
+                if analysis is not None
+                else registration.generation
+                if registration
+                else None,
+                result_fingerprint=analysis.result_fingerprint
+                if analysis is not None
+                else None,
+                terminal_analysis_status=analysis.status
+                if analysis is not None
+                else None,
+                offset_commit_eligible=analysis is not None,
+                context_queries=outcome.context_queries,
+                computation_invocations=outcome.computation_invocations,
+            )
+
+        if active_obs is None:
+            return await _execute_body(None, None)
+
+        initial_prov = safe_merge_provenance(observation_provenance)
+        with active_obs.operation(
+            "runtime.delivery",
+            route="RUNTIME_DELIVERY",
+            provenance=initial_prov,
+            parent_operation_id=parent_operation_id,
+        ) as delivery_span:
+            try:
+                return await _execute_body(delivery_span, initial_prov)
+            except BaseException as exc:
+                try:
+                    code, rec = _classify_runtime_exception(exc)
+                    delivery_span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise
+
+    async def verify_durable_result(
+        self,
+        analysis,
+        scope,
+        *,
+        observer: Any | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: Any | None = None,
+    ) -> bool:
         from app.rca.read_contracts import RCAPhase6HandoffError
 
         try:
-            return await self._verify_durable_result(analysis, scope)
+            if (
+                observer is None
+                and parent_operation_id is None
+                and observation_provenance is None
+            ):
+                return await self._verify_durable_result(analysis, scope)
+            return await self._verify_durable_result(
+                analysis,
+                scope,
+                observer=observer,
+                parent_operation_id=parent_operation_id,
+                observation_provenance=observation_provenance,
+            )
         except RCAPhase6HandoffError:
             # The coordinator and private worker preserve RuntimeContractError
             # reasons. Keep typed handoff failures out of their input fallback.
             raise RuntimeContractError(RuntimeReason.HANDOFF_REJECTED) from None
 
-    async def _verify_durable_result(self, analysis, scope) -> bool:
+    async def _verify_durable_result(
+        self,
+        analysis,
+        scope,
+        *,
+        observer: Any | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: Any | None = None,
+    ) -> bool:
         from app.rca.read_contracts import (
             HistoricalAnalysisQuery,
             Phase6HandoffExportQuery,
@@ -1356,6 +1936,7 @@ class _SQLDeliveryExecutor:
             ReadResolutionState,
             project_persisted_analysis_to_read_view,
         )
+        from app.rca.observability import active_observer, safe_merge_provenance
         from app.rca.read_repository import SqlAlchemyRCAReadRepository
         from app.rca.read_service import RCAReadService
         from app.rca.serialization import serialize_rca_contract
@@ -1366,78 +1947,223 @@ class _SQLDeliveryExecutor:
             Phase6HandoffBuildContext,
         )
 
-        async with self.read_sf() as session, session.begin():
-            repo = SqlAlchemyRCAReadRepository(
-                session, scope.trusted_tenant_id, scope.trusted_environment
-            )
-            await repo.enforce_read_only_transaction()
-            saved = await repo.load_analysis_for_handoff(
-                analysis_id=analysis.analysis_id,
-                expected_incident_id=scope.expected_incident_id,
-            )
-            if (
-                saved.registration is None
-                or saved.authoritative_incident_revision is None
-                or saved.result_record is None
-                or serialize_rca_contract(saved.result_record.analysis)
-                != serialize_rca_contract(analysis)
-            ):
-                raise RuntimeContractError(RuntimeReason.READ_LINEAGE_MISMATCH)
-        expected_view = project_persisted_analysis_to_read_view(
-            selection_mode=ReadSelectionMode.HISTORICAL_BY_ID,
-            trusted_tenant_id=scope.trusted_tenant_id,
-            trusted_environment=scope.trusted_environment,
-            authoritative_incident_revision=saved.authoritative_incident_revision,
-            registration=saved.registration,
-            result_record=saved.result_record,
-            target=saved.target,
-            supersession=saved.supersession,
-            is_latest_for_revision=saved.is_latest_for_revision,
+        active_obs = active_observer(
+            observer if observer is not None else getattr(self, "observer", None)
         )
-        reader = RCAReadService(self.read_sf)
-        view = await reader.read_analysis(
-            query=HistoricalAnalysisQuery(
-                analysis_id=analysis.analysis_id,
-                expected_incident_id=scope.expected_incident_id,
-            ),
-            auth_context=self.auth,
-            authorization_verifier=self._read_verifier,
+        verify_prov = (
+            safe_merge_provenance(
+                observation_provenance,
+                tenant_id=str(scope.trusted_tenant_id),
+                environment=scope.trusted_environment,
+                incident_id=str(scope.expected_incident_id),
+                incident_revision=scope.expected_incident_revision,
+                analysis_id=str(analysis.analysis_id),
+            )
+            if active_obs is not None
+            else None
         )
+
+        async def _load_saved(session: Any):
+            async with session.begin():
+                repo = SqlAlchemyRCAReadRepository(
+                    session, scope.trusted_tenant_id, scope.trusted_environment
+                )
+                await repo.enforce_read_only_transaction()
+                saved_row = await repo.load_analysis_for_handoff(
+                    analysis_id=analysis.analysis_id,
+                    expected_incident_id=scope.expected_incident_id,
+                )
+                if (
+                    saved_row.registration is None
+                    or saved_row.authoritative_incident_revision is None
+                    or saved_row.result_record is None
+                    or serialize_rca_contract(saved_row.result_record.analysis)
+                    != serialize_rca_contract(analysis)
+                ):
+                    raise RuntimeContractError(RuntimeReason.READ_LINEAGE_MISMATCH)
+                return saved_row
+
+        async with self.read_sf() as session:
+            if active_obs is not None and verify_prov is not None:
+                with active_obs.operation(
+                    "runtime.transaction",
+                    route="RUNTIME_DURABLE_VERIFY",
+                    provenance=verify_prov,
+                    parent_operation_id=parent_operation_id,
+                ) as vtx_span:
+                    try:
+                        saved = await _load_saved(session)
+                    except BaseException as vtx_exc:
+                        try:
+                            v_code, v_rec = _classify_runtime_exception(vtx_exc)
+                            vtx_span.classify_failure(
+                                failure_code=v_code, recoverable=v_rec
+                            )
+                        except Exception:
+                            pass
+                        raise
+            else:
+                saved = await _load_saved(session)
+
+        if active_obs is not None and verify_prov is not None:
+            with active_obs.operation(
+                "projection.project_persisted_analysis_to_read_view",
+                route="RUNTIME_DURABLE_VERIFY",
+                provenance=verify_prov,
+                parent_operation_id=parent_operation_id,
+            ) as pview_span:
+                try:
+                    expected_view = project_persisted_analysis_to_read_view(
+                        selection_mode=ReadSelectionMode.HISTORICAL_BY_ID,
+                        trusted_tenant_id=scope.trusted_tenant_id,
+                        trusted_environment=scope.trusted_environment,
+                        authoritative_incident_revision=saved.authoritative_incident_revision,
+                        registration=saved.registration,
+                        result_record=saved.result_record,
+                        target=saved.target,
+                        supersession=saved.supersession,
+                        is_latest_for_revision=saved.is_latest_for_revision,
+                    )
+                except BaseException as pv_exc:
+                    try:
+                        pv_rec = getattr(pv_exc, "recoverable", None)
+                        pview_span.classify_failure(
+                            failure_code="PROJECTION_FAILURE",
+                            recoverable=pv_rec if type(pv_rec) is bool else None,  # noqa: E721
+                        )
+                    except Exception:
+                        pass
+                    raise
+                try:
+                    pview_span.set_fields(reported_failure_count=0)
+                except Exception:
+                    pass
+        else:
+            expected_view = project_persisted_analysis_to_read_view(
+                selection_mode=ReadSelectionMode.HISTORICAL_BY_ID,
+                trusted_tenant_id=scope.trusted_tenant_id,
+                trusted_environment=scope.trusted_environment,
+                authoritative_incident_revision=saved.authoritative_incident_revision,
+                registration=saved.registration,
+                result_record=saved.result_record,
+                target=saved.target,
+                supersession=saved.supersession,
+                is_latest_for_revision=saved.is_latest_for_revision,
+            )
+
+        if active_obs is not None:
+            reader = RCAReadService(self.read_sf, observer=active_obs)
+            view = await reader.read_analysis(
+                query=HistoricalAnalysisQuery(
+                    analysis_id=analysis.analysis_id,
+                    expected_incident_id=scope.expected_incident_id,
+                ),
+                auth_context=self.auth,
+                authorization_verifier=self._read_verifier,
+                observer=active_obs,
+                parent_operation_id=parent_operation_id,
+                observation_provenance=verify_prov,
+            )
+        else:
+            reader = RCAReadService(self.read_sf)
+            view = await reader.read_analysis(
+                query=HistoricalAnalysisQuery(
+                    analysis_id=analysis.analysis_id,
+                    expected_incident_id=scope.expected_incident_id,
+                ),
+                auth_context=self.auth,
+                authorization_verifier=self._read_verifier,
+            )
         if view != expected_view:
             raise RuntimeContractError(RuntimeReason.READ_LINEAGE_MISMATCH)
         expected_ineligible = None
         try:
-            expected_handoff = build_phase6_handoff(
-                analysis=analysis,
-                build_context=Phase6HandoffBuildContext(
-                    trusted_tenant_id=scope.trusted_tenant_id,
-                    trusted_environment=scope.trusted_environment,
-                    authoritative_incident_revision=saved.authoritative_incident_revision,
-                    is_current=expected_view.is_current,
-                    superseded_by_analysis_id=(
-                        saved.supersession.superseded_by_analysis_id
-                        if saved.supersession
-                        else None
+            if active_obs is not None and verify_prov is not None:
+                with active_obs.operation(
+                    "projection.phase6",
+                    route="RUNTIME_DURABLE_VERIFY",
+                    provenance=verify_prov,
+                    parent_operation_id=parent_operation_id,
+                ) as p6_span:
+                    try:
+                        expected_handoff = build_phase6_handoff(
+                            analysis=analysis,
+                            build_context=Phase6HandoffBuildContext(
+                                trusted_tenant_id=scope.trusted_tenant_id,
+                                trusted_environment=scope.trusted_environment,
+                                authoritative_incident_revision=saved.authoritative_incident_revision,
+                                is_current=expected_view.is_current,
+                                superseded_by_analysis_id=(
+                                    saved.supersession.superseded_by_analysis_id
+                                    if saved.supersession
+                                    else None
+                                ),
+                                supersession_reason=(
+                                    saved.supersession.supersession_reason
+                                    if saved.supersession
+                                    else None
+                                ),
+                            ),
+                            resolution_state=ReadResolutionState.TERMINAL_FAILED
+                            if analysis.status.value == "FAILED"
+                            else ReadResolutionState.AVAILABLE,
+                        )
+                    except BaseException as p6_exc:
+                        try:
+                            p6_rec = getattr(p6_exc, "recoverable", None)
+                            p6_span.classify_failure(
+                                failure_code="PROJECTION_FAILURE",
+                                recoverable=p6_rec if type(p6_rec) is bool else None,  # noqa: E721
+                            )
+                        except Exception:
+                            pass
+                        raise
+                    try:
+                        p6_span.set_fields(reported_failure_count=0)
+                    except Exception:
+                        pass
+            else:
+                expected_handoff = build_phase6_handoff(
+                    analysis=analysis,
+                    build_context=Phase6HandoffBuildContext(
+                        trusted_tenant_id=scope.trusted_tenant_id,
+                        trusted_environment=scope.trusted_environment,
+                        authoritative_incident_revision=saved.authoritative_incident_revision,
+                        is_current=expected_view.is_current,
+                        superseded_by_analysis_id=(
+                            saved.supersession.superseded_by_analysis_id
+                            if saved.supersession
+                            else None
+                        ),
+                        supersession_reason=(
+                            saved.supersession.supersession_reason
+                            if saved.supersession
+                            else None
+                        ),
                     ),
-                    supersession_reason=(
-                        saved.supersession.supersession_reason
-                        if saved.supersession
-                        else None
-                    ),
-                ),
-                resolution_state=ReadResolutionState.TERMINAL_FAILED
-                if analysis.status.value == "FAILED"
-                else ReadResolutionState.AVAILABLE,
-            )
+                    resolution_state=ReadResolutionState.TERMINAL_FAILED
+                    if analysis.status.value == "FAILED"
+                    else ReadResolutionState.AVAILABLE,
+                )
         except RCAPhase6HandoffIneligibleError as exc:
             expected_handoff = None
             expected_ineligible = exc.reason
         try:
-            handoff = await reader.export_phase6_handoff_for_analysis(
-                query=Phase6HandoffExportQuery(analysis_id=analysis.analysis_id),
-                auth_context=self.auth,
-                authorization_verifier=self._read_verifier,
-            )
+            if active_obs is not None:
+                handoff = await reader.export_phase6_handoff_for_analysis(
+                    query=Phase6HandoffExportQuery(analysis_id=analysis.analysis_id),
+                    auth_context=self.auth,
+                    authorization_verifier=self._read_verifier,
+                    observer=active_obs,
+                    parent_operation_id=parent_operation_id,
+                    observation_provenance=verify_prov,
+                )
+            else:
+                handoff = await reader.export_phase6_handoff_for_analysis(
+                    query=Phase6HandoffExportQuery(analysis_id=analysis.analysis_id),
+                    auth_context=self.auth,
+                    authorization_verifier=self._read_verifier,
+                )
         except RCAPhase6HandoffIneligibleError as exc:
             if expected_ineligible is None or expected_ineligible != exc.reason:
                 raise RuntimeContractError(RuntimeReason.HANDOFF_REJECTED) from None
@@ -1506,9 +2232,42 @@ def _worker_main() -> None:
         sys.stdout.buffer.flush()
 
     async def main():
+        from app.rca.observability import RCAObserver
+        from app.rca.observability_contracts import (
+            RCAObserverConfig,
+            serialize_observation_contract,
+        )
+
         executor = None
+        child_obs_config: RCAObserverConfig | None = None
+
+        def _pack_child_observation(obs: RCAObserver | None) -> dict[str, Any]:
+            if obs is None:
+                return {}
+            try:
+                obs.close(remaining_seconds=0.0)
+                exported = obs.snapshot()
+                if exported.value is None:
+                    return {
+                        "observation_snapshot_unavailable": exported.reason
+                        or "not_measured"
+                    }
+                raw_snap = serialize_observation_contract(
+                    exported.value, config=obs.config
+                )
+                if len(raw_snap) > obs.config.max_ledger_bytes:
+                    return {"observation_snapshot_unavailable": "SNAPSHOT_CAP"}
+                return {
+                    "observation_snapshot_b64": base64.b64encode(raw_snap).decode(
+                        "ascii"
+                    )
+                }
+            except Exception:
+                return {"observation_snapshot_unavailable": "INVALID_OBSERVATION"}
+
         try:
             while raw := sys.stdin.buffer.readline(MAX_IPC_BYTES + 1):
+                child_obs: RCAObserver | None = None
                 try:
                     message = _decode(raw)
                     action = message.get("action")
@@ -1521,6 +2280,15 @@ def _worker_main() -> None:
                         )
                         root = Path(message["repository"]).resolve()
                         validate_source_bundle(root, bundle)
+                        if "observer_config" in message:
+                            try:
+                                parsed_cfg = RCAObserverConfig.model_validate_json(
+                                    _json(message["observer_config"])
+                                )
+                                if parsed_cfg.enabled:
+                                    child_obs_config = parsed_cfg
+                            except Exception:
+                                child_obs_config = None
                         executor = _SQLDeliveryExecutor(
                             message["config"], plan, bundle, root
                         )
@@ -1547,13 +2315,33 @@ def _worker_main() -> None:
                             record, expected=pin, limits=executor.plan.limits
                         )
                         validate_source_bundle(executor.repository, executor.bundle)
-                        result = await executor.execute(
-                            record, pin, message["descriptor"], progress
-                        )
+                        if child_obs_config is not None:
+                            try:
+                                child_obs = RCAObserver(child_obs_config)
+                            except Exception:
+                                child_obs = None
+                        if child_obs is not None:
+                            result = await executor.execute(
+                                record,
+                                pin,
+                                message["descriptor"],
+                                progress,
+                                observer=child_obs,
+                            )
+                        else:
+                            result = await executor.execute(
+                                record, pin, message["descriptor"], progress
+                            )
                         value = result.model_dump(mode="json")
                     else:
                         raise RuntimeContractError(RuntimeReason.INVALID_CONTRACT)
-                    emit(dict(event="RESULT", value=value))
+                    emit(
+                        dict(
+                            event="RESULT",
+                            value=value,
+                            **_pack_child_observation(child_obs),
+                        )
+                    )
                 except Exception as exc:
                     if isinstance(exc, RuntimeContractError):
                         reason = exc.reason
@@ -1565,7 +2353,13 @@ def _worker_main() -> None:
                         reason = RuntimeReason.CLAIM_LOST
                     else:
                         reason = RuntimeReason.INPUT_REJECTED
-                    emit(dict(event="RESULT", error=reason.value))
+                    emit(
+                        dict(
+                            event="RESULT",
+                            error=reason.value,
+                            **_pack_child_observation(child_obs),
+                        )
+                    )
         finally:
             if executor is not None:
                 await executor.close()

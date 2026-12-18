@@ -580,7 +580,7 @@ def test_verifier_script_is_strictly_stdlib_only_and_read_only() -> None:
                             ), f"Non-read open mode: {arg.value}"
 
     # P1 and Task 5.13 modules and official V1 package must remain absent in M1.
-    for deferred in ("observability.py", "confidence.py"):
+    for deferred in ("confidence.py",):
         assert not (BACKEND / "app/rca" / deferred).exists()
     assert not (WORKSPACE / "outputs/Task_5.12-V1-official-package").exists()
 

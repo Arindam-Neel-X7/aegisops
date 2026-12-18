@@ -19,15 +19,20 @@ Implements Task 5.9-S1 against approved Task 5.9-A1-R1, C1-R1, M1-R1, and RP1:
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
 import math
-from typing import Literal, Protocol, TypeVar, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, runtime_checkable
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+if TYPE_CHECKING:
+    from app.rca.observability import RCAObserver
+    from app.rca.observability_contracts import RCAObservationProvenance
 
 from app.correlation.models import MAX_UINT64
 from app.rca.config import contains_unsafe_rca_text
@@ -430,6 +435,78 @@ def build_reanalysis_admission_command(
 # ============================================================================
 
 
+def _classify_persistence_exception(exc: BaseException) -> tuple[str, bool | None]:
+    """Map an existing persistence/lifecycle exception to a closed failure_code and bool recoverability."""
+    rec: bool | None = None
+    try:
+        if isinstance(exc, (RCAPersistenceError, RCALifecycleExecutionError)):
+            p_rec = exc.recoverable
+            if type(p_rec) is bool:  # noqa: E721
+                rec = p_rec
+        else:
+            failure = getattr(exc, "failure", None)
+            if failure is not None:
+                f_rec = getattr(failure, "recoverable", None)
+                if type(f_rec) is bool:  # noqa: E721
+                    rec = f_rec
+    except Exception:
+        rec = None
+
+    if isinstance(
+        exc,
+        (
+            RCARequestIdentityConflictError,
+            RCAAnalysisIdentityConflictError,
+            RCAClaimLostError,
+        ),
+    ):
+        return "PERSISTENCE_CONFLICT", rec
+    if isinstance(exc, RCAReanalysisUnauthorizedError):
+        return "READ_DENIED", rec
+    if isinstance(exc, (RCAPersistenceTenantError, RCAExecutionPinMismatchError)):
+        return "TENANT_OR_VERSION_MISMATCH", rec
+    if isinstance(exc, RCAPersistenceInputError):
+        return "INVALID_HANDOFF", rec
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return "QUERY_TIMEOUT", rec
+    return "PERSISTENCE_FAILURE", rec
+
+
+def _provenance_from_scope(
+    scope: CallerScopeBinding,
+    base: RCAObservationProvenance | None = None,
+) -> RCAObservationProvenance:
+    from app.rca.observability import safe_merge_provenance
+
+    return safe_merge_provenance(
+        base,
+        tenant_id=str(scope.trusted_tenant_id),
+        environment=scope.trusted_environment,
+        incident_id=str(scope.expected_incident_id),
+        incident_revision=scope.expected_incident_revision,
+        incident_revision_fingerprint=scope.expected_incident_revision_fingerprint,
+        handoff_fingerprint=scope.expected_handoff_fingerprint,
+    )
+
+
+def _provenance_from_request(
+    req: PersistedRequestRecord,
+    base: RCAObservationProvenance | None = None,
+) -> RCAObservationProvenance:
+    from app.rca.observability import (
+        provenance_from_validated_input,
+        safe_merge_provenance,
+    )
+
+    merged = provenance_from_validated_input(req.rca_input, base=base)
+    extra: dict[str, Any] = {"request_id": str(req.request_id)}
+    if req.bound_context_fingerprint is not None:
+        extra["context_fingerprint"] = req.bound_context_fingerprint
+    if req.analysis_id is not None:
+        extra["analysis_id"] = str(req.analysis_id)
+    return safe_merge_provenance(merged, **extra)
+
+
 class RCAPersistenceService:
     """Short-transaction RCA persistence lifecycle service.
 
@@ -445,6 +522,7 @@ class RCAPersistenceService:
         default_worker_id: str = DEFAULT_WORKER_ID,
         default_lease_seconds: int = DEFAULT_CLAIM_LEASE_SECONDS,
         repository_factory: RepositoryFactory = SqlAlchemyRCARepository,
+        observer: RCAObserver | None = None,
     ) -> None:
         if not callable(session_factory):
             raise RCAPersistenceInputError(
@@ -458,6 +536,7 @@ class RCAPersistenceService:
         )
         self._default_lease_seconds = _require_lease_seconds(default_lease_seconds)
         self._repository_factory = repository_factory
+        self._observer = observer
 
     @property
     def default_worker_id(self) -> str:
@@ -467,25 +546,69 @@ class RCAPersistenceService:
     def default_lease_seconds(self) -> int:
         return self._default_lease_seconds
 
+    def _resolve_observer(
+        self, observer: RCAObserver | None = None
+    ) -> RCAObserver | None:
+        from app.rca.observability import active_observer
+
+        return active_observer(observer if observer is not None else self._observer)
+
     async def _run_in_transaction(
         self,
         *,
         tenant_id: UUID,
         op: Callable[[RCAPersistenceRepository], Awaitable[_T]],
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> _T:
         """Execute one short READ COMMITTED transaction with role + tenant binding."""
         tid = _require_uuid(tenant_id, "tenant_id")
-        try:
-            async with self._session_factory() as session:
-                async with session.begin():
-                    repo = self._repository_factory(session, tid)
-                    await repo.verify_runtime_role_and_isolation()
-                    await repo.bind_tenant_context()
-                    return await op(repo)
-        except RCAPersistenceError:
-            raise
-        except Exception as exc:
-            raise translate_rca_db_error(exc) from exc
+        obs = self._resolve_observer(observer)
+        if obs is None:
+            try:
+                async with self._session_factory() as session:
+                    async with session.begin():
+                        repo = self._repository_factory(session, tid)
+                        await repo.verify_runtime_role_and_isolation()
+                        await repo.bind_tenant_context()
+                        return await op(repo)
+            except RCAPersistenceError:
+                raise
+            except Exception as exc:
+                raise translate_rca_db_error(exc) from exc
+
+        from app.rca.observability import safe_merge_provenance
+
+        tx_prov = safe_merge_provenance(observation_provenance, tenant_id=str(tid))
+        with obs.operation(
+            "persistence.transaction",
+            route="PERSISTENCE_TRANSACTION",
+            provenance=tx_prov,
+            parent_operation_id=parent_operation_id,
+        ) as span:
+            try:
+                async with self._session_factory() as session:
+                    async with session.begin():
+                        repo = self._repository_factory(session, tid)
+                        await repo.verify_runtime_role_and_isolation()
+                        await repo.bind_tenant_context()
+                        return await op(repo)
+            except RCAPersistenceError as exc:
+                try:
+                    code, rec = _classify_persistence_exception(exc)
+                    span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise
+            except Exception as exc:
+                translated = translate_rca_db_error(exc)
+                try:
+                    code, rec = _classify_persistence_exception(translated)
+                    span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise translated from exc
 
     # ------------------------------------------------------------------------
     # ATOMIC SHORT-TRANSACTION TRANSITIONS (T01–T10)
@@ -496,15 +619,27 @@ class RCAPersistenceService:
         *,
         command: AdmitDeliveryCommand,
         caller_scope: CallerScopeBinding,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> RequestAdmissionResult:
         """T01/T02/T03: Admit DELIVERY request or classify completed/unfinished replay."""
         owned = validate_delivery_admission(command=command, caller_scope=caller_scope)
         scope = _require_caller_scope(caller_scope)
+        obs = self._resolve_observer(observer)
+        tx_prov = (
+            _provenance_from_scope(scope, observation_provenance)
+            if obs is not None
+            else None
+        )
         return await self._run_in_transaction(
             tenant_id=scope.trusted_tenant_id,
             op=lambda repo: repo.admit_delivery_request(
                 command=owned, caller_scope=scope
             ),
+            observer=obs,
+            parent_operation_id=parent_operation_id,
+            observation_provenance=tx_prov,
         )
 
     async def admit_reanalysis_request(
@@ -513,6 +648,9 @@ class RCAPersistenceService:
         command: AdmitReanalysisCommand,
         caller_scope: CallerScopeBinding,
         authorization_verifier: AuthorizationVerifier,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> RequestAdmissionResult:
         """T04: Pre-SQL authorize and admit REANALYSE (REUSE_BOUND or REFRESH)."""
         # Pre-SQL authorization gate: guarantees 0 DB sessions/queries on denial (R1-F14)
@@ -523,6 +661,12 @@ class RCAPersistenceService:
         )
         scope = _require_caller_scope(caller_scope)
         authenticated_auth = owned.authorization
+        obs = self._resolve_observer(observer)
+        tx_prov = (
+            _provenance_from_scope(scope, observation_provenance)
+            if obs is not None
+            else None
+        )
         return await self._run_in_transaction(
             tenant_id=scope.trusted_tenant_id,
             op=lambda repo: repo.admit_reanalysis_request(
@@ -532,6 +676,9 @@ class RCAPersistenceService:
                     candidate == authenticated_auth
                 ),
             ),
+            observer=obs,
+            parent_operation_id=parent_operation_id,
+            observation_provenance=tx_prov,
         )
 
     async def claim_rca_request(
@@ -539,62 +686,232 @@ class RCAPersistenceService:
         *,
         command: ClaimRequestCommand,
         caller_scope: CallerScopeBinding,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> ClaimRequestResult:
         """T05: Acquire or take over an expired server-clock claim lease."""
-        scope = _require_caller_scope(caller_scope)
-        if type(command) is not ClaimRequestCommand:  # noqa: E721
-            raise RCAPersistenceInputError("Exact ClaimRequestCommand required")
-        serialize_persistence_contract(command)
-        if command.tenant_id != scope.trusted_tenant_id:
-            raise RCAPersistenceTenantError("Claim tenant mismatch")
-        return await self._run_in_transaction(
-            tenant_id=scope.trusted_tenant_id,
-            op=lambda repo: repo.claim_request(command=command, caller_scope=scope),
-        )
+        obs = self._resolve_observer(observer)
+        if obs is None:
+            scope = _require_caller_scope(caller_scope)
+            if type(command) is not ClaimRequestCommand:  # noqa: E721
+                raise RCAPersistenceInputError("Exact ClaimRequestCommand required")
+            serialize_persistence_contract(command)
+            if command.tenant_id != scope.trusted_tenant_id:
+                raise RCAPersistenceTenantError("Claim tenant mismatch")
+            return await self._run_in_transaction(
+                tenant_id=scope.trusted_tenant_id,
+                op=lambda repo: repo.claim_request(command=command, caller_scope=scope),
+            )
+
+        from app.rca.observability import safe_merge_provenance
+
+        op_prov = safe_merge_provenance(observation_provenance)
+        with obs.operation(
+            "persistence.claim_rca_request",
+            route="PERSISTENCE_CLAIM_RCA_REQUEST",
+            provenance=op_prov,
+            parent_operation_id=parent_operation_id,
+        ) as span:
+            try:
+                scope = _require_caller_scope(caller_scope)
+                op_prov = _provenance_from_scope(scope, op_prov)
+                span.bind(op_prov)
+                if type(command) is not ClaimRequestCommand:  # noqa: E721
+                    raise RCAPersistenceInputError("Exact ClaimRequestCommand required")
+                serialize_persistence_contract(command)
+                if command.tenant_id != scope.trusted_tenant_id:
+                    raise RCAPersistenceTenantError("Claim tenant mismatch")
+                op_prov = safe_merge_provenance(
+                    op_prov, request_id=str(command.request_id)
+                )
+                span.bind(op_prov)
+                result = await self._run_in_transaction(
+                    tenant_id=scope.trusted_tenant_id,
+                    op=lambda repo: repo.claim_request(
+                        command=command, caller_scope=scope
+                    ),
+                    observer=obs,
+                    parent_operation_id=span.operation_id,
+                    observation_provenance=op_prov,
+                )
+            except BaseException as exc:
+                try:
+                    code, rec = _classify_persistence_exception(exc)
+                    span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise
+            try:
+                span.bind(_provenance_from_request(result.request, op_prov))
+                span.set_fields(
+                    business_reason=result.disposition.value,
+                    reported_failure_count=0,
+                )
+            except Exception:
+                pass
+            return result
 
     async def bind_request_context(
         self,
         *,
         command: BindContextCommand,
         caller_scope: CallerScopeBinding,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> BindContextResult:
         """T06: Durably bind validated RCAContextSnapshot before registration/scoring."""
-        scope = _require_caller_scope(caller_scope)
-        if type(command) is not BindContextCommand:  # noqa: E721
-            raise RCAPersistenceInputError("Exact BindContextCommand required")
-        serialize_persistence_contract(command)
-        if command.tenant_id != scope.trusted_tenant_id:
-            raise RCAPersistenceTenantError("Context binding tenant mismatch")
-        return await self._run_in_transaction(
-            tenant_id=scope.trusted_tenant_id,
-            op=lambda repo: repo.bind_context_snapshot(
-                command=command, caller_scope=scope
-            ),
-        )
+        obs = self._resolve_observer(observer)
+        if obs is None:
+            scope = _require_caller_scope(caller_scope)
+            if type(command) is not BindContextCommand:  # noqa: E721
+                raise RCAPersistenceInputError("Exact BindContextCommand required")
+            serialize_persistence_contract(command)
+            if command.tenant_id != scope.trusted_tenant_id:
+                raise RCAPersistenceTenantError("Context binding tenant mismatch")
+            return await self._run_in_transaction(
+                tenant_id=scope.trusted_tenant_id,
+                op=lambda repo: repo.bind_context_snapshot(
+                    command=command, caller_scope=scope
+                ),
+            )
+
+        from app.rca.observability import safe_merge_provenance
+
+        op_prov = safe_merge_provenance(observation_provenance)
+        with obs.operation(
+            "persistence.bind_request_context",
+            route="PERSISTENCE_BIND_REQUEST_CONTEXT",
+            provenance=op_prov,
+            parent_operation_id=parent_operation_id,
+        ) as span:
+            try:
+                scope = _require_caller_scope(caller_scope)
+                op_prov = _provenance_from_scope(scope, op_prov)
+                span.bind(op_prov)
+                if type(command) is not BindContextCommand:  # noqa: E721
+                    raise RCAPersistenceInputError("Exact BindContextCommand required")
+                serialize_persistence_contract(command)
+                if command.tenant_id != scope.trusted_tenant_id:
+                    raise RCAPersistenceTenantError("Context binding tenant mismatch")
+                op_prov = safe_merge_provenance(
+                    op_prov,
+                    request_id=str(command.request_id),
+                    context_fingerprint=command.context.context_fingerprint,
+                )
+                span.bind(op_prov)
+                result = await self._run_in_transaction(
+                    tenant_id=scope.trusted_tenant_id,
+                    op=lambda repo: repo.bind_context_snapshot(
+                        command=command, caller_scope=scope
+                    ),
+                    observer=obs,
+                    parent_operation_id=span.operation_id,
+                    observation_provenance=op_prov,
+                )
+            except BaseException as exc:
+                try:
+                    code, rec = _classify_persistence_exception(exc)
+                    span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise
+            try:
+                span.bind(_provenance_from_request(result.request, op_prov))
+                span.set_fields(
+                    business_reason=result.disposition.value,
+                    reported_failure_count=0,
+                )
+            except Exception:
+                pass
+            return result
 
     async def register_or_link_analysis(
         self,
         *,
         command: RegisterAnalysisCommand,
         caller_scope: CallerScopeBinding,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> AnalysisRegistrationResult:
         """T07: Atomically deduplicate or register 10-field identity, generation, supersession."""
-        scope = _require_caller_scope(caller_scope)
-        if type(command) is not RegisterAnalysisCommand:  # noqa: E721
-            raise RCAPersistenceInputError("Exact RegisterAnalysisCommand required")
-        serialize_persistence_contract(command)
-        if command.tenant_id != scope.trusted_tenant_id:
-            raise RCAPersistenceTenantError("Registration tenant mismatch")
-        if command.incident_id != scope.expected_incident_id:
-            raise RCAPersistenceInputError(
-                "RegisterAnalysisCommand incident_id does not match CallerScopeBinding"
+        obs = self._resolve_observer(observer)
+        if obs is None:
+            scope = _require_caller_scope(caller_scope)
+            if type(command) is not RegisterAnalysisCommand:  # noqa: E721
+                raise RCAPersistenceInputError("Exact RegisterAnalysisCommand required")
+            serialize_persistence_contract(command)
+            if command.tenant_id != scope.trusted_tenant_id:
+                raise RCAPersistenceTenantError("Registration tenant mismatch")
+            if command.incident_id != scope.expected_incident_id:
+                raise RCAPersistenceInputError(
+                    "RegisterAnalysisCommand incident_id does not match CallerScopeBinding"
+                )
+            return await self._run_in_transaction(
+                tenant_id=scope.trusted_tenant_id,
+                op=lambda repo: repo.register_or_link_analysis(
+                    command=command, caller_scope=scope
+                ),
             )
-        return await self._run_in_transaction(
-            tenant_id=scope.trusted_tenant_id,
-            op=lambda repo: repo.register_or_link_analysis(
-                command=command, caller_scope=scope
-            ),
-        )
+
+        from app.rca.observability import safe_merge_provenance
+
+        op_prov = safe_merge_provenance(observation_provenance)
+        with obs.operation(
+            "persistence.register_or_link_analysis",
+            route="PERSISTENCE_REGISTER_OR_LINK_ANALYSIS",
+            provenance=op_prov,
+            parent_operation_id=parent_operation_id,
+        ) as span:
+            try:
+                scope = _require_caller_scope(caller_scope)
+                op_prov = _provenance_from_scope(scope, op_prov)
+                span.bind(op_prov)
+                if type(command) is not RegisterAnalysisCommand:  # noqa: E721
+                    raise RCAPersistenceInputError(
+                        "Exact RegisterAnalysisCommand required"
+                    )
+                serialize_persistence_contract(command)
+                if command.tenant_id != scope.trusted_tenant_id:
+                    raise RCAPersistenceTenantError("Registration tenant mismatch")
+                if command.incident_id != scope.expected_incident_id:
+                    raise RCAPersistenceInputError(
+                        "RegisterAnalysisCommand incident_id does not match CallerScopeBinding"
+                    )
+                op_prov = safe_merge_provenance(
+                    op_prov,
+                    request_id=str(command.request_id),
+                    analysis_id=str(command.expected_analysis_id),
+                    context_fingerprint=command.expected_identity.context_fingerprint,
+                )
+                span.bind(op_prov)
+                result = await self._run_in_transaction(
+                    tenant_id=scope.trusted_tenant_id,
+                    op=lambda repo: repo.register_or_link_analysis(
+                        command=command, caller_scope=scope
+                    ),
+                    observer=obs,
+                    parent_operation_id=span.operation_id,
+                    observation_provenance=op_prov,
+                )
+            except BaseException as exc:
+                try:
+                    code, rec = _classify_persistence_exception(exc)
+                    span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise
+            try:
+                span.bind(_provenance_from_request(result.request, op_prov))
+                span.set_fields(
+                    business_reason=result.disposition.value,
+                    reported_failure_count=0,
+                )
+            except Exception:
+                pass
+            return result
 
     async def commit_analysis_result(
         self,
@@ -602,61 +919,207 @@ class RCAPersistenceService:
         command: CommitAnalysisResultCommand,
         caller_scope: CallerScopeBinding,
         explanation_bundle: ExplanationValidationBundle | None = None,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> CommitAnalysisResultOutcome:
         """T08: Atomically commit immutable terminal RCAAnalysis snapshot & settle state."""
-        scope = _require_caller_scope(caller_scope)
-        if type(command) is not CommitAnalysisResultCommand:  # noqa: E721
-            raise RCAPersistenceInputError("Exact CommitAnalysisResultCommand required")
-        serialize_persistence_contract(command)
-        if command.tenant_id != scope.trusted_tenant_id:
-            raise RCAPersistenceTenantError("Completion tenant mismatch")
-        if command.incident_id != scope.expected_incident_id:
-            raise RCAPersistenceInputError(
-                "CommitAnalysisResultCommand incident_id does not match CallerScopeBinding"
-            )
-        if explanation_bundle is None:
-            if command.analysis.hypotheses:
+        obs = self._resolve_observer(observer)
+        if obs is None:
+            scope = _require_caller_scope(caller_scope)
+            if type(command) is not CommitAnalysisResultCommand:  # noqa: E721
                 raise RCAPersistenceInputError(
-                    "ExplanationValidationBundle is required to commit non-empty hypotheses",
-                    stage="HANDOFF",
-                    reason="EXPLANATION_VALIDATION_REQUIRED",
+                    "Exact CommitAnalysisResultCommand required"
                 )
-        elif type(explanation_bundle) is not ExplanationValidationBundle:  # noqa: E721
-            raise RCAPersistenceInputError(
-                "Exact ExplanationValidationBundle required",
-                stage="HANDOFF",
-                reason="INVALID_EXPLANATION_BUNDLE",
+            serialize_persistence_contract(command)
+            if command.tenant_id != scope.trusted_tenant_id:
+                raise RCAPersistenceTenantError("Completion tenant mismatch")
+            if command.incident_id != scope.expected_incident_id:
+                raise RCAPersistenceInputError(
+                    "CommitAnalysisResultCommand incident_id does not match CallerScopeBinding"
+                )
+            if explanation_bundle is None:
+                if command.analysis.hypotheses:
+                    raise RCAPersistenceInputError(
+                        "ExplanationValidationBundle is required to commit non-empty hypotheses",
+                        stage="HANDOFF",
+                        reason="EXPLANATION_VALIDATION_REQUIRED",
+                    )
+            elif type(explanation_bundle) is not ExplanationValidationBundle:  # noqa: E721
+                raise RCAPersistenceInputError(
+                    "Exact ExplanationValidationBundle required",
+                    stage="HANDOFF",
+                    reason="INVALID_EXPLANATION_BUNDLE",
+                )
+            return await self._run_in_transaction(
+                tenant_id=scope.trusted_tenant_id,
+                op=lambda repo: repo.commit_analysis_result(
+                    command=command,
+                    caller_scope=scope,
+                    explanation_bundle=explanation_bundle,
+                ),
             )
-        return await self._run_in_transaction(
-            tenant_id=scope.trusted_tenant_id,
-            op=lambda repo: repo.commit_analysis_result(
-                command=command,
-                caller_scope=scope,
-                explanation_bundle=explanation_bundle,
-            ),
-        )
+
+        from app.rca.observability import safe_merge_provenance
+
+        op_prov = safe_merge_provenance(observation_provenance)
+        with obs.operation(
+            "persistence.commit_analysis_result",
+            route="PERSISTENCE_COMMIT_ANALYSIS_RESULT",
+            provenance=op_prov,
+            parent_operation_id=parent_operation_id,
+        ) as span:
+            try:
+                scope = _require_caller_scope(caller_scope)
+                op_prov = _provenance_from_scope(scope, op_prov)
+                span.bind(op_prov)
+                if type(command) is not CommitAnalysisResultCommand:  # noqa: E721
+                    raise RCAPersistenceInputError(
+                        "Exact CommitAnalysisResultCommand required"
+                    )
+                serialize_persistence_contract(command)
+                if command.tenant_id != scope.trusted_tenant_id:
+                    raise RCAPersistenceTenantError("Completion tenant mismatch")
+                if command.incident_id != scope.expected_incident_id:
+                    raise RCAPersistenceInputError(
+                        "CommitAnalysisResultCommand incident_id does not match CallerScopeBinding"
+                    )
+                if explanation_bundle is None:
+                    if command.analysis.hypotheses:
+                        raise RCAPersistenceInputError(
+                            "ExplanationValidationBundle is required to commit non-empty hypotheses",
+                            stage="HANDOFF",
+                            reason="EXPLANATION_VALIDATION_REQUIRED",
+                        )
+                elif type(explanation_bundle) is not ExplanationValidationBundle:  # noqa: E721
+                    raise RCAPersistenceInputError(
+                        "Exact ExplanationValidationBundle required",
+                        stage="HANDOFF",
+                        reason="INVALID_EXPLANATION_BUNDLE",
+                    )
+                op_prov = safe_merge_provenance(
+                    op_prov,
+                    request_id=str(command.request_id),
+                    analysis_id=str(command.analysis.analysis_id),
+                    context_fingerprint=command.analysis.identity.context_fingerprint,
+                )
+                span.bind(op_prov)
+                result = await self._run_in_transaction(
+                    tenant_id=scope.trusted_tenant_id,
+                    op=lambda repo: repo.commit_analysis_result(
+                        command=command,
+                        caller_scope=scope,
+                        explanation_bundle=explanation_bundle,
+                    ),
+                    observer=obs,
+                    parent_operation_id=span.operation_id,
+                    observation_provenance=op_prov,
+                )
+            except BaseException as exc:
+                try:
+                    code, rec = _classify_persistence_exception(exc)
+                    span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise
+            try:
+                bound = _provenance_from_request(result.request, op_prov)
+                if command.attempt is not None:
+                    bound = safe_merge_provenance(
+                        bound, native_attempt_id=str(command.attempt.attempt_id)
+                    )
+                span.bind(bound)
+                span.set_fields(
+                    business_reason=result.disposition.value,
+                    reported_failure_count=len(result.result.analysis.failures),
+                )
+            except Exception:
+                pass
+            return result
 
     async def record_recoverable_attempt_failure(
         self,
         *,
         command: RecordRecoverableAttemptFailureCommand,
         caller_scope: CallerScopeBinding,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> RecordAttemptFailureResult:
         """T09: Record immutable RECOVERABLE_FAILURE attempt and release claim lease."""
-        scope = _require_caller_scope(caller_scope)
-        if type(command) is not RecordRecoverableAttemptFailureCommand:  # noqa: E721
-            raise RCAPersistenceInputError(
-                "Exact RecordRecoverableAttemptFailureCommand required"
+        obs = self._resolve_observer(observer)
+        if obs is None:
+            scope = _require_caller_scope(caller_scope)
+            if type(command) is not RecordRecoverableAttemptFailureCommand:  # noqa: E721
+                raise RCAPersistenceInputError(
+                    "Exact RecordRecoverableAttemptFailureCommand required"
+                )
+            serialize_persistence_contract(command)
+            if command.tenant_id != scope.trusted_tenant_id:
+                raise RCAPersistenceTenantError("Attempt failure tenant mismatch")
+            return await self._run_in_transaction(
+                tenant_id=scope.trusted_tenant_id,
+                op=lambda repo: repo.record_attempt_failure(
+                    command=command, caller_scope=scope
+                ),
             )
-        serialize_persistence_contract(command)
-        if command.tenant_id != scope.trusted_tenant_id:
-            raise RCAPersistenceTenantError("Attempt failure tenant mismatch")
-        return await self._run_in_transaction(
-            tenant_id=scope.trusted_tenant_id,
-            op=lambda repo: repo.record_attempt_failure(
-                command=command, caller_scope=scope
-            ),
-        )
+
+        from app.rca.observability import safe_merge_provenance
+
+        op_prov = safe_merge_provenance(observation_provenance)
+        with obs.operation(
+            "persistence.record_recoverable_attempt_failure",
+            route="PERSISTENCE_RECORD_RECOVERABLE_ATTEMPT_FAILURE",
+            provenance=op_prov,
+            parent_operation_id=parent_operation_id,
+        ) as span:
+            try:
+                scope = _require_caller_scope(caller_scope)
+                op_prov = _provenance_from_scope(scope, op_prov)
+                span.bind(op_prov)
+                if type(command) is not RecordRecoverableAttemptFailureCommand:  # noqa: E721
+                    raise RCAPersistenceInputError(
+                        "Exact RecordRecoverableAttemptFailureCommand required"
+                    )
+                serialize_persistence_contract(command)
+                if command.tenant_id != scope.trusted_tenant_id:
+                    raise RCAPersistenceTenantError("Attempt failure tenant mismatch")
+                extra_prov: dict[str, Any] = {
+                    "request_id": str(command.request_id),
+                    "native_attempt_id": str(command.attempt.attempt_id),
+                }
+                if command.attempt.analysis_id is not None:
+                    extra_prov["analysis_id"] = str(command.attempt.analysis_id)
+                op_prov = safe_merge_provenance(op_prov, **extra_prov)
+                span.bind(op_prov)
+                result = await self._run_in_transaction(
+                    tenant_id=scope.trusted_tenant_id,
+                    op=lambda repo: repo.record_attempt_failure(
+                        command=command, caller_scope=scope
+                    ),
+                    observer=obs,
+                    parent_operation_id=span.operation_id,
+                    observation_provenance=op_prov,
+                )
+            except BaseException as exc:
+                try:
+                    code, rec = _classify_persistence_exception(exc)
+                    span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise
+            try:
+                bound = _provenance_from_request(result.request, op_prov)
+                bound = safe_merge_provenance(
+                    bound, native_attempt_id=str(result.attempt.attempt_id)
+                )
+                span.bind(bound)
+                span.set_fields(
+                    reported_failure_count=len(result.attempt.attempt.failures),
+                )
+            except Exception:
+                pass
+            return result
 
     async def reconcile_current_incident_rca(
         self,
@@ -735,6 +1198,9 @@ class RCAPersistenceService:
         incident_revision: int,
         context_fingerprint: str,
         caller_scope: CallerScopeBinding | None = None,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> PersistedContextSnapshotRecord | None:
         tid = _require_uuid(tenant_id, "tenant_id")
         iid = _require_uuid(incident_id, "incident_id")
@@ -753,6 +1219,9 @@ class RCAPersistenceService:
                 context_fingerprint=ctx_fp,
                 caller_scope=scope,
             ),
+            observer=observer,
+            parent_operation_id=parent_operation_id,
+            observation_provenance=observation_provenance,
         )
 
     async def load_analysis(
@@ -807,6 +1276,35 @@ class RCAPersistenceService:
     # admission -> durable context binding -> registration/generation -> immutable result
     # ------------------------------------------------------------------------
 
+    def _bind_lifecycle_outcome(
+        self,
+        span: Any,
+        base: RCAObservationProvenance,
+        result: LifecycleExecutionResult,
+    ) -> None:
+        from app.rca.observability import safe_merge_provenance
+
+        try:
+            bound = _provenance_from_request(result.request, base)
+            extra: dict[str, Any] = {}
+            if result.bound_context is not None:
+                extra["context_fingerprint"] = result.bound_context.context_fingerprint
+            if result.analysis is not None:
+                extra["analysis_id"] = str(result.analysis.analysis_id)
+            elif result.registration is not None:
+                extra["analysis_id"] = str(result.registration.analysis_id)
+            if result.recorded_attempt is not None:
+                extra["native_attempt_id"] = str(result.recorded_attempt.attempt_id)
+            if extra:
+                bound = safe_merge_provenance(bound, **extra)
+            span.bind(bound)
+            span.set_fields(
+                business_reason=result.outcome.value,
+                reported_failure_count=1 if result.failure is not None else 0,
+            )
+        except Exception:
+            pass
+
     async def execute_delivery_lifecycle(
         self,
         *,
@@ -817,6 +1315,9 @@ class RCAPersistenceService:
         worker_id: str | None = None,
         lease_seconds: int | None = None,
         record_terminal_attempt: bool = True,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> LifecycleExecutionResult:
         """Execute full DELIVERY replay/recovery lifecycle with lock-free external calls.
 
@@ -830,52 +1331,94 @@ class RCAPersistenceService:
              Tx 3 (T06) durable context commit -> Tx 4 (T07) registration/generation/
              supersession -> lock-free computation -> Tx 5 (T08) immutable result commit.
         """
-        if not callable(analysis_computer):
-            raise RCAPersistenceInputError("analysis_computer must be callable")
-        if context_provider is not None and not callable(context_provider):
-            raise RCAPersistenceInputError(
-                "context_provider must be callable when provided"
-            )
-        if type(record_terminal_attempt) is not bool:  # noqa: E721
-            raise RCAPersistenceInputError("record_terminal_attempt must be a bool")
-        eff_worker_id = (
-            _require_safe_identifier(worker_id, "worker_id")
-            if worker_id is not None
-            else self._default_worker_id
-        )
-        eff_lease_seconds = (
-            _require_lease_seconds(lease_seconds)
-            if lease_seconds is not None
-            else self._default_lease_seconds
-        )
+        obs = self._resolve_observer(observer)
 
-        # Tx 1: Admission commits BEFORE any context query or computation
-        admission = await self.admit_delivery_request(
-            command=command,
-            caller_scope=caller_scope,
-        )
-        if admission.disposition is AdmissionDisposition.RETURN_RETAINED_RESULT:
-            assert admission.retained_analysis is not None
-            return LifecycleExecutionResult(
-                outcome=LifecycleOutcome.RETURNED_RETAINED_RESULT,
-                request=admission.request,
+        async def _body(
+            span: Any | None,
+            op_prov: RCAObservationProvenance | None,
+        ) -> LifecycleExecutionResult:
+            if not callable(analysis_computer):
+                raise RCAPersistenceInputError("analysis_computer must be callable")
+            if context_provider is not None and not callable(context_provider):
+                raise RCAPersistenceInputError(
+                    "context_provider must be callable when provided"
+                )
+            if type(record_terminal_attempt) is not bool:  # noqa: E721
+                raise RCAPersistenceInputError("record_terminal_attempt must be a bool")
+            eff_worker_id = (
+                _require_safe_identifier(worker_id, "worker_id")
+                if worker_id is not None
+                else self._default_worker_id
+            )
+            eff_lease_seconds = (
+                _require_lease_seconds(lease_seconds)
+                if lease_seconds is not None
+                else self._default_lease_seconds
+            )
+
+            # Tx 1: Admission commits BEFORE any context query or computation
+            admission = await self.admit_delivery_request(
+                command=command,
+                caller_scope=caller_scope,
+                observer=obs,
+                parent_operation_id=span.operation_id if span is not None else None,
+                observation_provenance=op_prov,
+            )
+            if span is not None and op_prov is not None:
+                try:
+                    op_prov = _provenance_from_request(admission.request, op_prov)
+                    span.bind(op_prov)
+                except Exception:
+                    pass
+            if admission.disposition is AdmissionDisposition.RETURN_RETAINED_RESULT:
+                assert admission.retained_analysis is not None
+                return LifecycleExecutionResult(
+                    outcome=LifecycleOutcome.RETURNED_RETAINED_RESULT,
+                    request=admission.request,
+                    admission_disposition=admission.disposition,
+                    analysis=admission.retained_analysis,
+                    context_queries=0,
+                    computation_invocations=0,
+                )
+
+            return await self._drive_unfinished_request(
+                admitted_request=admission.request,
                 admission_disposition=admission.disposition,
-                analysis=admission.retained_analysis,
-                context_queries=0,
-                computation_invocations=0,
+                caller_scope=caller_scope,
+                worker_id=eff_worker_id,
+                lease_seconds=eff_lease_seconds,
+                worker_execution=command.rca_input.execution,
+                context_provider=context_provider,
+                analysis_computer=analysis_computer,
+                record_terminal_attempt=record_terminal_attempt,
+                observer=obs,
+                parent_operation_id=span.operation_id if span is not None else None,
+                observation_provenance=op_prov,
             )
 
-        return await self._drive_unfinished_request(
-            admitted_request=admission.request,
-            admission_disposition=admission.disposition,
-            caller_scope=caller_scope,
-            worker_id=eff_worker_id,
-            lease_seconds=eff_lease_seconds,
-            worker_execution=command.rca_input.execution,
-            context_provider=context_provider,
-            analysis_computer=analysis_computer,
-            record_terminal_attempt=record_terminal_attempt,
-        )
+        if obs is None:
+            return await _body(None, None)
+
+        from app.rca.observability import safe_merge_provenance
+
+        op_prov = safe_merge_provenance(observation_provenance)
+        with obs.operation(
+            "lifecycle.execute_delivery_lifecycle",
+            route="DELIVERY_LIFECYCLE",
+            provenance=op_prov,
+            parent_operation_id=parent_operation_id,
+        ) as span:
+            try:
+                result = await _body(span, op_prov)
+            except BaseException as exc:
+                try:
+                    code, rec = _classify_persistence_exception(exc)
+                    span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise
+            self._bind_lifecycle_outcome(span, op_prov, result)
+            return result
 
     async def execute_reanalysis_lifecycle(
         self,
@@ -889,6 +1432,9 @@ class RCAPersistenceService:
         worker_id: str | None = None,
         lease_seconds: int | None = None,
         record_terminal_attempt: bool = True,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> LifecycleExecutionResult:
         """Execute full authorized REANALYSE (REUSE_BOUND or REFRESH) lifecycle.
 
@@ -896,60 +1442,105 @@ class RCAPersistenceService:
         and 0 context queries (R1-F14). ``REUSE_BOUND`` performs 0 context queries;
         ``REFRESH`` performs 1 lock-free context query after admission and claim.
         """
-        if not callable(analysis_computer):
-            raise RCAPersistenceInputError("analysis_computer must be callable")
-        if context_provider is not None and not callable(context_provider):
-            raise RCAPersistenceInputError(
-                "context_provider must be callable when provided"
-            )
-        if type(record_terminal_attempt) is not bool:  # noqa: E721
-            raise RCAPersistenceInputError("record_terminal_attempt must be a bool")
-        if worker_execution is not None and type(worker_execution) is not ExecutionPins:  # noqa: E721
-            raise RCAPersistenceInputError("Exact ExecutionPins required")
-        eff_worker_id = (
-            _require_safe_identifier(worker_id, "worker_id")
-            if worker_id is not None
-            else self._default_worker_id
-        )
-        eff_lease_seconds = (
-            _require_lease_seconds(lease_seconds)
-            if lease_seconds is not None
-            else self._default_lease_seconds
-        )
+        obs = self._resolve_observer(observer)
 
-        # Tx 1 (with pre-SQL authorization gate): Admission commits BEFORE context queries
-        admission = await self.admit_reanalysis_request(
-            command=command,
-            caller_scope=caller_scope,
-            authorization_verifier=authorization_verifier,
-        )
-        if admission.disposition is AdmissionDisposition.RETURN_RETAINED_RESULT:
-            assert admission.retained_analysis is not None
-            return LifecycleExecutionResult(
-                outcome=LifecycleOutcome.RETURNED_RETAINED_RESULT,
-                request=admission.request,
+        async def _body(
+            span: Any | None,
+            op_prov: RCAObservationProvenance | None,
+        ) -> LifecycleExecutionResult:
+            if not callable(analysis_computer):
+                raise RCAPersistenceInputError("analysis_computer must be callable")
+            if context_provider is not None and not callable(context_provider):
+                raise RCAPersistenceInputError(
+                    "context_provider must be callable when provided"
+                )
+            if type(record_terminal_attempt) is not bool:  # noqa: E721
+                raise RCAPersistenceInputError("record_terminal_attempt must be a bool")
+            if (
+                worker_execution is not None
+                and type(worker_execution) is not ExecutionPins
+            ):  # noqa: E721
+                raise RCAPersistenceInputError("Exact ExecutionPins required")
+            eff_worker_id = (
+                _require_safe_identifier(worker_id, "worker_id")
+                if worker_id is not None
+                else self._default_worker_id
+            )
+            eff_lease_seconds = (
+                _require_lease_seconds(lease_seconds)
+                if lease_seconds is not None
+                else self._default_lease_seconds
+            )
+
+            # Tx 1 (with pre-SQL authorization gate): Admission commits BEFORE context queries
+            admission = await self.admit_reanalysis_request(
+                command=command,
+                caller_scope=caller_scope,
+                authorization_verifier=authorization_verifier,
+                observer=obs,
+                parent_operation_id=span.operation_id if span is not None else None,
+                observation_provenance=op_prov,
+            )
+            if span is not None and op_prov is not None:
+                try:
+                    op_prov = _provenance_from_request(admission.request, op_prov)
+                    span.bind(op_prov)
+                except Exception:
+                    pass
+            if admission.disposition is AdmissionDisposition.RETURN_RETAINED_RESULT:
+                assert admission.retained_analysis is not None
+                return LifecycleExecutionResult(
+                    outcome=LifecycleOutcome.RETURNED_RETAINED_RESULT,
+                    request=admission.request,
+                    admission_disposition=admission.disposition,
+                    analysis=admission.retained_analysis,
+                    context_queries=0,
+                    computation_invocations=0,
+                )
+
+            eff_execution = (
+                worker_execution
+                if worker_execution is not None
+                else command.rca_input.execution
+            )
+            return await self._drive_unfinished_request(
+                admitted_request=admission.request,
                 admission_disposition=admission.disposition,
-                analysis=admission.retained_analysis,
-                context_queries=0,
-                computation_invocations=0,
+                caller_scope=caller_scope,
+                worker_id=eff_worker_id,
+                lease_seconds=eff_lease_seconds,
+                worker_execution=eff_execution,
+                context_provider=context_provider,
+                analysis_computer=analysis_computer,
+                record_terminal_attempt=record_terminal_attempt,
+                observer=obs,
+                parent_operation_id=span.operation_id if span is not None else None,
+                observation_provenance=op_prov,
             )
 
-        eff_execution = (
-            worker_execution
-            if worker_execution is not None
-            else command.rca_input.execution
-        )
-        return await self._drive_unfinished_request(
-            admitted_request=admission.request,
-            admission_disposition=admission.disposition,
-            caller_scope=caller_scope,
-            worker_id=eff_worker_id,
-            lease_seconds=eff_lease_seconds,
-            worker_execution=eff_execution,
-            context_provider=context_provider,
-            analysis_computer=analysis_computer,
-            record_terminal_attempt=record_terminal_attempt,
-        )
+        if obs is None:
+            return await _body(None, None)
+
+        from app.rca.observability import safe_merge_provenance
+
+        op_prov = safe_merge_provenance(observation_provenance)
+        with obs.operation(
+            "lifecycle.execute_reanalysis_lifecycle",
+            route="PERSISTENCE_REANALYSIS",
+            provenance=op_prov,
+            parent_operation_id=parent_operation_id,
+        ) as span:
+            try:
+                result = await _body(span, op_prov)
+            except BaseException as exc:
+                try:
+                    code, rec = _classify_persistence_exception(exc)
+                    span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise
+            self._bind_lifecycle_outcome(span, op_prov, result)
+            return result
 
     async def resume_request_lifecycle(
         self,
@@ -962,6 +1553,9 @@ class RCAPersistenceService:
         worker_id: str | None = None,
         lease_seconds: int | None = None,
         record_terminal_attempt: bool = True,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> LifecycleExecutionResult:
         """Resume an already-admitted request from its last durable checkpoint.
 
@@ -972,60 +1566,114 @@ class RCAPersistenceService:
         - Already context-bound request performs 0 context queries.
         - Already analysis-linked request performs 0 context queries and 0 registrations.
         """
-        rid = _require_uuid(request_id, "request_id")
-        scope = _require_caller_scope(caller_scope)
-        if type(worker_execution) is not ExecutionPins:  # noqa: E721
-            raise RCAPersistenceInputError("Exact ExecutionPins required")
-        if not callable(analysis_computer):
-            raise RCAPersistenceInputError("analysis_computer must be callable")
-        if context_provider is not None and not callable(context_provider):
-            raise RCAPersistenceInputError(
-                "context_provider must be callable when provided"
-            )
-        if type(record_terminal_attempt) is not bool:  # noqa: E721
-            raise RCAPersistenceInputError("record_terminal_attempt must be a bool")
-        eff_worker_id = (
-            _require_safe_identifier(worker_id, "worker_id")
-            if worker_id is not None
-            else self._default_worker_id
-        )
-        eff_lease_seconds = (
-            _require_lease_seconds(lease_seconds)
-            if lease_seconds is not None
-            else self._default_lease_seconds
-        )
+        obs = self._resolve_observer(observer)
 
-        loaded_req, retained = await self._load_request_and_optional_terminal_result(
-            request_id=rid,
-            caller_scope=scope,
-        )
-        if loaded_req is None:
-            raise RCAPersistenceInputError(
-                "RCA request not found for lifecycle resume",
-                reason="REQUEST_NOT_FOUND",
+        async def _body(
+            span: Any | None,
+            op_prov: RCAObservationProvenance | None,
+        ) -> LifecycleExecutionResult:
+            from app.rca.observability import safe_merge_provenance
+
+            rid = _require_uuid(request_id, "request_id")
+            scope = _require_caller_scope(caller_scope)
+            if span is not None and op_prov is not None:
+                try:
+                    op_prov = _provenance_from_scope(scope, op_prov)
+                    op_prov = safe_merge_provenance(op_prov, request_id=str(rid))
+                    span.bind(op_prov)
+                except Exception:
+                    pass
+            if type(worker_execution) is not ExecutionPins:  # noqa: E721
+                raise RCAPersistenceInputError("Exact ExecutionPins required")
+            if not callable(analysis_computer):
+                raise RCAPersistenceInputError("analysis_computer must be callable")
+            if context_provider is not None and not callable(context_provider):
+                raise RCAPersistenceInputError(
+                    "context_provider must be callable when provided"
+                )
+            if type(record_terminal_attempt) is not bool:  # noqa: E721
+                raise RCAPersistenceInputError("record_terminal_attempt must be a bool")
+            eff_worker_id = (
+                _require_safe_identifier(worker_id, "worker_id")
+                if worker_id is not None
+                else self._default_worker_id
             )
-        if loaded_req.request_state in TERMINAL_REQUEST_STATES:
-            assert retained is not None
-            return LifecycleExecutionResult(
-                outcome=LifecycleOutcome.RETURNED_RETAINED_RESULT,
-                request=loaded_req,
-                admission_disposition=AdmissionDisposition.RETURN_RETAINED_RESULT,
-                analysis=retained,
-                context_queries=0,
-                computation_invocations=0,
+            eff_lease_seconds = (
+                _require_lease_seconds(lease_seconds)
+                if lease_seconds is not None
+                else self._default_lease_seconds
             )
 
-        return await self._drive_unfinished_request(
-            admitted_request=loaded_req,
-            admission_disposition=AdmissionDisposition.EXISTING_UNFINISHED,
-            caller_scope=scope,
-            worker_id=eff_worker_id,
-            lease_seconds=eff_lease_seconds,
-            worker_execution=worker_execution,
-            context_provider=context_provider,
-            analysis_computer=analysis_computer,
-            record_terminal_attempt=record_terminal_attempt,
-        )
+            (
+                loaded_req,
+                retained,
+            ) = await self._load_request_and_optional_terminal_result(
+                request_id=rid,
+                caller_scope=scope,
+                observer=obs,
+                parent_operation_id=span.operation_id if span is not None else None,
+                observation_provenance=op_prov,
+            )
+            if loaded_req is None:
+                raise RCAPersistenceInputError(
+                    "RCA request not found for lifecycle resume",
+                    reason="REQUEST_NOT_FOUND",
+                )
+            if span is not None and op_prov is not None:
+                try:
+                    op_prov = _provenance_from_request(loaded_req, op_prov)
+                    span.bind(op_prov)
+                except Exception:
+                    pass
+            if loaded_req.request_state in TERMINAL_REQUEST_STATES:
+                assert retained is not None
+                return LifecycleExecutionResult(
+                    outcome=LifecycleOutcome.RETURNED_RETAINED_RESULT,
+                    request=loaded_req,
+                    admission_disposition=AdmissionDisposition.RETURN_RETAINED_RESULT,
+                    analysis=retained,
+                    context_queries=0,
+                    computation_invocations=0,
+                )
+
+            return await self._drive_unfinished_request(
+                admitted_request=loaded_req,
+                admission_disposition=AdmissionDisposition.EXISTING_UNFINISHED,
+                caller_scope=scope,
+                worker_id=eff_worker_id,
+                lease_seconds=eff_lease_seconds,
+                worker_execution=worker_execution,
+                context_provider=context_provider,
+                analysis_computer=analysis_computer,
+                record_terminal_attempt=record_terminal_attempt,
+                observer=obs,
+                parent_operation_id=span.operation_id if span is not None else None,
+                observation_provenance=op_prov,
+            )
+
+        if obs is None:
+            return await _body(None, None)
+
+        from app.rca.observability import safe_merge_provenance
+
+        op_prov = safe_merge_provenance(observation_provenance)
+        with obs.operation(
+            "lifecycle.resume_request_lifecycle",
+            route="PERSISTENCE_RESUME",
+            provenance=op_prov,
+            parent_operation_id=parent_operation_id,
+        ) as span:
+            try:
+                result = await _body(span, op_prov)
+            except BaseException as exc:
+                try:
+                    code, rec = _classify_persistence_exception(exc)
+                    span.classify_failure(failure_code=code, recoverable=rec)
+                except Exception:
+                    pass
+                raise
+            self._bind_lifecycle_outcome(span, op_prov, result)
+            return result
 
     # ------------------------------------------------------------------------
     # INTERNAL SHORT-TRANSACTION READ HELPERS & COMPOSED STATE MACHINE
@@ -1036,6 +1684,9 @@ class RCAPersistenceService:
         *,
         request_id: UUID,
         caller_scope: CallerScopeBinding,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> tuple[PersistedRequestRecord | None, RCAAnalysis | None]:
         async def _op(
             repo: RCAPersistenceRepository,
@@ -1074,6 +1725,9 @@ class RCAPersistenceService:
         return await self._run_in_transaction(
             tenant_id=caller_scope.trusted_tenant_id,
             op=_op,
+            observer=observer,
+            parent_operation_id=parent_operation_id,
+            observation_provenance=observation_provenance,
         )
 
     async def _load_linked_registration_and_target(
@@ -1082,6 +1736,9 @@ class RCAPersistenceService:
         analysis_id: UUID,
         incident_id: UUID,
         caller_scope: CallerScopeBinding,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> tuple[PersistedAnalysisRecord, PersistedIncidentTargetRecord | None]:
         async def _op(
             repo: RCAPersistenceRepository,
@@ -1101,6 +1758,9 @@ class RCAPersistenceService:
         return await self._run_in_transaction(
             tenant_id=caller_scope.trusted_tenant_id,
             op=_op,
+            observer=observer,
+            parent_operation_id=parent_operation_id,
+            observation_provenance=observation_provenance,
         )
 
     async def _record_failure_and_release_lease(
@@ -1112,6 +1772,9 @@ class RCAPersistenceService:
         analysis_id: UUID | None,
         failure: RCAFailure,
         caller_scope: CallerScopeBinding,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> RecordAttemptFailureResult:
         attempt_model = _build_attempt_record_model(
             request_id=active_request.request_id,
@@ -1130,6 +1793,9 @@ class RCAPersistenceService:
         return await self.record_recoverable_attempt_failure(
             command=cmd,
             caller_scope=caller_scope,
+            observer=observer,
+            parent_operation_id=parent_operation_id,
+            observation_provenance=observation_provenance,
         )
 
     async def _drive_unfinished_request(
@@ -1144,7 +1810,11 @@ class RCAPersistenceService:
         context_provider: ContextProviderPort | None,
         analysis_computer: AnalysisComputationPort,
         record_terminal_attempt: bool,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> LifecycleExecutionResult:
+        obs_prov = observation_provenance
         # Pre-check execution pins before requiring context_provider or opening Tx 2
         if admitted_request.rca_input.execution != worker_execution:
             raise RCAExecutionPinMismatchError()
@@ -1169,6 +1839,9 @@ class RCAPersistenceService:
                     worker_execution=worker_execution,
                 ),
                 caller_scope=caller_scope,
+                observer=observer,
+                parent_operation_id=parent_operation_id,
+                observation_provenance=obs_prov,
             )
         except RCAPersistenceInputError as exc:
             if exc.reason == "TERMINAL_REQUEST":
@@ -1179,6 +1852,9 @@ class RCAPersistenceService:
                 ) = await self._load_request_and_optional_terminal_result(
                     request_id=admitted_request.request_id,
                     caller_scope=caller_scope,
+                    observer=observer,
+                    parent_operation_id=parent_operation_id,
+                    observation_provenance=obs_prov,
                 )
                 if terminal_req is not None and retained is not None:
                     return LifecycleExecutionResult(
@@ -1203,6 +1879,11 @@ class RCAPersistenceService:
         assert claim_result.lease is not None
         lease = claim_result.lease
         active_request = claim_result.request
+        if observer is not None and obs_prov is not None:
+            try:
+                obs_prov = _provenance_from_request(active_request, obs_prov)
+            except Exception:
+                pass
         context_queries = 0
         computation_invocations = 0
 
@@ -1232,6 +1913,9 @@ class RCAPersistenceService:
                     analysis_id=None,
                     failure=rec_failure,
                     caller_scope=caller_scope,
+                    observer=observer,
+                    parent_operation_id=parent_operation_id,
+                    observation_provenance=obs_prov,
                 )
                 return LifecycleExecutionResult(
                     outcome=LifecycleOutcome.RECOVERABLE_FAILURE_RECORDED,
@@ -1274,6 +1958,9 @@ class RCAPersistenceService:
                 bind_res = await self.bind_request_context(
                     command=bind_cmd,
                     caller_scope=caller_scope,
+                    observer=observer,
+                    parent_operation_id=parent_operation_id,
+                    observation_provenance=obs_prov,
                 )
             except RCAPersistenceStoreError as exc:
                 rec_failure = _extract_recoverable_failure(
@@ -1289,6 +1976,9 @@ class RCAPersistenceService:
                         analysis_id=None,
                         failure=rec_failure,
                         caller_scope=caller_scope,
+                        observer=observer,
+                        parent_operation_id=parent_operation_id,
+                        observation_provenance=obs_prov,
                     )
                 except RCAPersistenceError:
                     raise exc from None
@@ -1304,6 +1994,11 @@ class RCAPersistenceService:
 
             active_request = bind_res.request
             bound_snapshot = bind_res.snapshot
+            if observer is not None and obs_prov is not None:
+                try:
+                    obs_prov = _provenance_from_request(active_request, obs_prov)
+                except Exception:
+                    pass
         else:
             # Already context-bound (REUSE_BOUND or post-context retry): 0 context queries
             loaded_ctx = await self.load_context_snapshot(
@@ -1312,6 +2007,9 @@ class RCAPersistenceService:
                 incident_revision=active_request.incident_revision,
                 context_fingerprint=active_request.bound_context_fingerprint,
                 caller_scope=caller_scope,
+                observer=observer,
+                parent_operation_id=parent_operation_id,
+                observation_provenance=obs_prov,
             )
             if loaded_ctx is None:
                 raise RCAPersistenceCorruptionError(
@@ -1343,6 +2041,9 @@ class RCAPersistenceService:
                         expected_execution=active_request.rca_input.execution,
                     ),
                     caller_scope=caller_scope,
+                    observer=observer,
+                    parent_operation_id=parent_operation_id,
+                    observation_provenance=obs_prov,
                 )
             except RCAPersistenceStoreError as exc:
                 # BLOCKING-01 / P59-17: context bound, registration rolled back ->
@@ -1360,6 +2061,9 @@ class RCAPersistenceService:
                         analysis_id=derived_aid,
                         failure=rec_failure,
                         caller_scope=caller_scope,
+                        observer=observer,
+                        parent_operation_id=parent_operation_id,
+                        observation_provenance=obs_prov,
                     )
                 except RCAPersistenceError:
                     raise exc from None
@@ -1379,6 +2083,11 @@ class RCAPersistenceService:
             registration_disposition = reg_res.disposition
             target = reg_res.target
             supersession = reg_res.supersession
+            if observer is not None and obs_prov is not None:
+                try:
+                    obs_prov = _provenance_from_request(active_request, obs_prov)
+                except Exception:
+                    pass
 
             if reg_res.disposition is RegistrationDisposition.LINKED_EXISTING_TERMINAL:
                 assert reg_res.retained_result is not None
@@ -1402,6 +2111,9 @@ class RCAPersistenceService:
                 analysis_id=active_request.analysis_id,
                 incident_id=active_request.incident_id,
                 caller_scope=caller_scope,
+                observer=observer,
+                parent_operation_id=parent_operation_id,
+                observation_provenance=obs_prov,
             )
 
         # Stage 5: Pure computation STRICTLY OUTSIDE ANY DB SESSION / TRANSACTION / LOCK
@@ -1426,6 +2138,9 @@ class RCAPersistenceService:
                 analysis_id=registration.analysis_id,
                 failure=rec_failure,
                 caller_scope=caller_scope,
+                observer=observer,
+                parent_operation_id=parent_operation_id,
+                observation_provenance=obs_prov,
             )
             return LifecycleExecutionResult(
                 outcome=LifecycleOutcome.RECOVERABLE_FAILURE_RECORDED,
@@ -1493,6 +2208,9 @@ class RCAPersistenceService:
                 command=commit_cmd,
                 caller_scope=caller_scope,
                 explanation_bundle=comp_output.explanation_bundle,
+                observer=observer,
+                parent_operation_id=parent_operation_id,
+                observation_provenance=obs_prov,
             )
         except RCAPersistenceStoreError as exc:
             rec_failure = _extract_recoverable_failure(
@@ -1508,6 +2226,9 @@ class RCAPersistenceService:
                     analysis_id=registration.analysis_id,
                     failure=rec_failure,
                     caller_scope=caller_scope,
+                    observer=observer,
+                    parent_operation_id=parent_operation_id,
+                    observation_provenance=obs_prov,
                 )
             except RCAPersistenceError:
                 raise exc from None
@@ -1553,10 +2274,11 @@ async def admit_delivery_request(
     command: AdmitDeliveryCommand,
     caller_scope: CallerScopeBinding,
     repository_factory: RepositoryFactory = SqlAlchemyRCARepository,
+    observer: RCAObserver | None = None,
 ) -> RequestAdmissionResult:
     """Module-level T01/T02/T03 short-transaction entry point."""
     service = RCAPersistenceService(
-        session_factory, repository_factory=repository_factory
+        session_factory, repository_factory=repository_factory, observer=observer
     )
     return await service.admit_delivery_request(
         command=command, caller_scope=caller_scope
@@ -1570,10 +2292,11 @@ async def admit_reanalysis_request(
     caller_scope: CallerScopeBinding,
     authorization_verifier: AuthorizationVerifier,
     repository_factory: RepositoryFactory = SqlAlchemyRCARepository,
+    observer: RCAObserver | None = None,
 ) -> RequestAdmissionResult:
     """Module-level T04 short-transaction entry point."""
     service = RCAPersistenceService(
-        session_factory, repository_factory=repository_factory
+        session_factory, repository_factory=repository_factory, observer=observer
     )
     return await service.admit_reanalysis_request(
         command=command,
@@ -1588,10 +2311,11 @@ async def claim_rca_request(
     command: ClaimRequestCommand,
     caller_scope: CallerScopeBinding,
     repository_factory: RepositoryFactory = SqlAlchemyRCARepository,
+    observer: RCAObserver | None = None,
 ) -> ClaimRequestResult:
     """Module-level T05 short-transaction entry point."""
     service = RCAPersistenceService(
-        session_factory, repository_factory=repository_factory
+        session_factory, repository_factory=repository_factory, observer=observer
     )
     return await service.claim_rca_request(command=command, caller_scope=caller_scope)
 
@@ -1602,10 +2326,11 @@ async def bind_request_context(
     command: BindContextCommand,
     caller_scope: CallerScopeBinding,
     repository_factory: RepositoryFactory = SqlAlchemyRCARepository,
+    observer: RCAObserver | None = None,
 ) -> BindContextResult:
     """Module-level T06 short-transaction entry point."""
     service = RCAPersistenceService(
-        session_factory, repository_factory=repository_factory
+        session_factory, repository_factory=repository_factory, observer=observer
     )
     return await service.bind_request_context(
         command=command, caller_scope=caller_scope
@@ -1618,10 +2343,11 @@ async def register_or_link_analysis(
     command: RegisterAnalysisCommand,
     caller_scope: CallerScopeBinding,
     repository_factory: RepositoryFactory = SqlAlchemyRCARepository,
+    observer: RCAObserver | None = None,
 ) -> AnalysisRegistrationResult:
     """Module-level T07 short-transaction entry point."""
     service = RCAPersistenceService(
-        session_factory, repository_factory=repository_factory
+        session_factory, repository_factory=repository_factory, observer=observer
     )
     return await service.register_or_link_analysis(
         command=command, caller_scope=caller_scope
@@ -1635,10 +2361,11 @@ async def commit_analysis_result(
     caller_scope: CallerScopeBinding,
     explanation_bundle: ExplanationValidationBundle | None = None,
     repository_factory: RepositoryFactory = SqlAlchemyRCARepository,
+    observer: RCAObserver | None = None,
 ) -> CommitAnalysisResultOutcome:
     """Module-level T08 short-transaction entry point."""
     service = RCAPersistenceService(
-        session_factory, repository_factory=repository_factory
+        session_factory, repository_factory=repository_factory, observer=observer
     )
     return await service.commit_analysis_result(
         command=command,
@@ -1653,10 +2380,11 @@ async def record_recoverable_attempt_failure(
     command: RecordRecoverableAttemptFailureCommand,
     caller_scope: CallerScopeBinding,
     repository_factory: RepositoryFactory = SqlAlchemyRCARepository,
+    observer: RCAObserver | None = None,
 ) -> RecordAttemptFailureResult:
     """Module-level T09 short-transaction entry point."""
     service = RCAPersistenceService(
-        session_factory, repository_factory=repository_factory
+        session_factory, repository_factory=repository_factory, observer=observer
     )
     return await service.record_recoverable_attempt_failure(
         command=command, caller_scope=caller_scope
@@ -1670,10 +2398,11 @@ async def reconcile_current_incident_rca(
     incident_id: UUID,
     trusted_environment: str | None = None,
     repository_factory: RepositoryFactory = SqlAlchemyRCARepository,
+    observer: RCAObserver | None = None,
 ) -> CurrentIncidentRCAResolution:
     """Module-level T10a read-only short-transaction entry point."""
     service = RCAPersistenceService(
-        session_factory, repository_factory=repository_factory
+        session_factory, repository_factory=repository_factory, observer=observer
     )
     return await service.reconcile_current_incident_rca(
         tenant_id=tenant_id,
@@ -1689,10 +2418,11 @@ async def load_historical_analysis(
     analysis_id: UUID,
     expected_incident_id: UUID | None = None,
     repository_factory: RepositoryFactory = SqlAlchemyRCARepository,
+    observer: RCAObserver | None = None,
 ) -> HistoricalAnalysisView | None:
     """Module-level T10b read-only short-transaction entry point."""
     service = RCAPersistenceService(
-        session_factory, repository_factory=repository_factory
+        session_factory, repository_factory=repository_factory, observer=observer
     )
     return await service.load_historical_analysis(
         tenant_id=tenant_id,

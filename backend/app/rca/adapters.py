@@ -41,9 +41,10 @@ import math
 import re
 import time
 from collections.abc import AsyncGenerator, Callable, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Annotated, Any, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Annotated, Any, Literal, TypeVar, cast
 from urllib.parse import urlparse
 from uuid import NAMESPACE_DNS, UUID, uuid5
 
@@ -56,6 +57,7 @@ from app.rca.config import (
     RCAPolicyConfig,
     RCAProviderId,
     SymptomCategory,
+    compute_policy_fingerprint,
     contains_unsafe_rca_text,
     compute_redacted_provenance_fingerprint,
     validate_rca_policy_before_dispatch,
@@ -90,6 +92,10 @@ from app.rca.truth_boundary import (
     project_evidence_record,
     project_metric_sample,
 )
+
+if TYPE_CHECKING:
+    from app.rca.observability import RCAObserver
+    from app.rca.observability_contracts import RCAObservationProvenance
 from app.simulator.interfaces import ServiceType
 from app.telemetry.persistence.search import EVIDENCE_ALIAS
 from app.telemetry.query.errors import QueryResponseValidationError
@@ -820,6 +826,7 @@ class _BatchProgress:
     bytes_read: int = 0
     raw_count: int = 0
     dispatched: bool = False
+    timed_out: bool = False
 
 
 def _parse_canonical_uuid_label(raw_value: str, field_name: str) -> UUID:
@@ -1078,142 +1085,213 @@ class ScopedMetricReader:
         stream_chunk_bytes: int,
         max_rows_per_request: int,
         progress: _BatchProgress,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
+        request_index: int | None = None,
     ) -> tuple[list[ProjectedRuntimeMetric], datetime | None]:
         """Stream and validate one form-encoded POST /api/v1/export batch."""
-        selector = build_scoped_metric_export_selector(
-            tenant_id=request.tenant_id,
-            environment=request.environment,
-            eligible_service_names=request.eligible_service_names,
-            batch_metrics=batch_metrics,
-        )
-        form_data = build_metric_export_form_data(
-            selector=selector,
-            window_start=request.window_start,
-            effective_window_end=request.effective_window_end,
-        )
-        batch_metric_set = frozenset(batch_metrics)
-        request_deadline_ns = budget.now_ns() + int(effective_timeout * 1_000_000_000)
-
-        def _step_timeout() -> float:
-            rem_req = (request_deadline_ns - budget.now_ns()) / 1_000_000_000.0
-            return min(rem_req, budget.effective_timeout_seconds())
-
-        header_watermark: datetime | None = None
-        batch_samples: list[ProjectedRuntimeMetric] = []
-
-        stream_cm = client.stream(
-            "POST",
-            self.export_url,
-            data=form_data,
-            headers={
-                "Accept": "application/json",
-                "Accept-Encoding": "identity",
-            },
-            timeout=httpx.Timeout(effective_timeout),
-            follow_redirects=False,
+        from app.rca.observability import (
+            active_observer,
+            default_unauthenticated_provenance,
         )
 
-        step_t = _step_timeout()
-        if step_t <= 0.0:
-            raise _TransientMetricBackendError(
-                "Monotonic deadline expired before batch dispatch"
+        obs = active_observer(observer)
+        attempt_ordinal = (
+            request_index
+            if type(request_index) is int and request_index >= 1  # noqa: E721
+            else 1
+        )
+        attempt_prov = (
+            observation_provenance
+            if obs is not None and observation_provenance is not None
+            else default_unauthenticated_provenance()
+            if obs is not None
+            else None
+        )
+        attempt_cm: AbstractContextManager[Any] = (
+            obs.operation(
+                "provider.metric_attempt",
+                route="METRIC_BATCH_ATTEMPT",
+                provenance=attempt_prov,
+                parent_operation_id=parent_operation_id,
+                attempt_number=attempt_ordinal,
+                request_index=attempt_ordinal,
+                provider_id="victoriametrics",
+                network_send_started=False,
             )
+            if obs is not None and attempt_prov is not None
+            else nullcontext(None)
+        )
 
-        progress.dispatched = True
-        try:
-            async with asyncio.timeout(step_t):
-                response = await stream_cm.__aenter__()
-        except (TimeoutError, httpx.TimeoutException, httpx.NetworkError) as exc:
-            raise _TransientMetricBackendError(
-                f"VictoriaMetrics export request failed or timed out: {exc}"
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise _PermanentMetricBackendError(
-                f"VictoriaMetrics export HTTP protocol error: {exc}"
-            ) from exc
-
-        try:
-            status = response.status_code
-            if status != 200:
-                if status in _TRANSIENT_HTTP_STATUSES or 500 <= status <= 599:
-                    raise _TransientMetricBackendError(
-                        f"VictoriaMetrics export transient HTTP {status}"
-                    )
-                raise _PermanentMetricBackendError(
-                    f"VictoriaMetrics export permanent HTTP {status}"
+        with attempt_cm as attempt_span:
+            try:
+                selector = build_scoped_metric_export_selector(
+                    tenant_id=request.tenant_id,
+                    environment=request.environment,
+                    eligible_service_names=request.eligible_service_names,
+                    batch_metrics=batch_metrics,
+                )
+                form_data = build_metric_export_form_data(
+                    selector=selector,
+                    window_start=request.window_start,
+                    effective_window_end=request.effective_window_end,
+                )
+                batch_metric_set = frozenset(batch_metrics)
+                request_deadline_ns = budget.now_ns() + int(
+                    effective_timeout * 1_000_000_000
                 )
 
-            raw_wm = response.headers.get(WATERMARK_HEADER_NAME)
-            if raw_wm is not None:
-                try:
-                    header_watermark = _parse_watermark_header(raw_wm)
-                except QueryResponseValidationError as exc:
-                    raise _PermanentMetricBackendError(str(exc)) from exc
+                def _step_timeout() -> float:
+                    rem_req = (request_deadline_ns - budget.now_ns()) / 1_000_000_000.0
+                    return min(rem_req, budget.effective_timeout_seconds())
 
-            raw_content_length = response.headers.get("Content-Length")
-            if raw_content_length is not None:
+                header_watermark: datetime | None = None
+                batch_samples: list[ProjectedRuntimeMetric] = []
+
+                stream_cm = client.stream(
+                    "POST",
+                    self.export_url,
+                    data=form_data,
+                    headers={
+                        "Accept": "application/json",
+                        "Accept-Encoding": "identity",
+                    },
+                    timeout=httpx.Timeout(effective_timeout),
+                    follow_redirects=False,
+                )
+
+                step_t = _step_timeout()
+                if step_t <= 0.0:
+                    progress.timed_out = True
+                    raise _TransientMetricBackendError(
+                        "Monotonic deadline expired before batch dispatch"
+                    )
+
+                progress.dispatched = True
+                if attempt_span is not None:
+                    attempt_span.set_fields(network_send_started=True)
                 try:
-                    declared_len = int(raw_content_length.strip())
-                except ValueError as exc:
-                    raise _PermanentMetricBackendError(
-                        "Invalid Content-Length header from VictoriaMetrics"
+                    async with asyncio.timeout(step_t):
+                        response = await stream_cm.__aenter__()
+                except (
+                    TimeoutError,
+                    httpx.TimeoutException,
+                    httpx.NetworkError,
+                ) as exc:
+                    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+                        progress.timed_out = True
+                    raise _TransientMetricBackendError(
+                        f"VictoriaMetrics export request failed or timed out: {exc}"
                     ) from exc
-                if declared_len < 0:
+                except httpx.HTTPError as exc:
                     raise _PermanentMetricBackendError(
-                        "Negative Content-Length header from VictoriaMetrics"
-                    )
-                if declared_len > max_stream_bytes:
-                    raise _StreamByteLimitExceeded(
-                        f"Declared Content-Length {declared_len} exceeds {max_stream_bytes} bytes"
-                    )
+                        f"VictoriaMetrics export HTTP protocol error: {exc}"
+                    ) from exc
 
-            pending = bytearray()
-            byte_iter = response.aiter_bytes(chunk_size=stream_chunk_bytes)
-            try:
-                while True:
-                    step_t = _step_timeout()
-                    if step_t <= 0.0:
-                        raise _TransientMetricBackendError(
-                            "Monotonic deadline expired while streaming VictoriaMetrics response"
-                        )
-                    try:
-                        async with asyncio.timeout(step_t):
-                            chunk = await byte_iter.__anext__()
-                    except StopAsyncIteration:
-                        break
-                    except (
-                        TimeoutError,
-                        httpx.TimeoutException,
-                        httpx.NetworkError,
-                    ) as exc:
-                        raise _TransientMetricBackendError(
-                            f"VictoriaMetrics stream interrupted or timed out: {exc}"
-                        ) from exc
-                    except httpx.HTTPError as exc:
+                try:
+                    status = response.status_code
+                    if status != 200:
+                        if status == 408:
+                            progress.timed_out = True
+                        if status in _TRANSIENT_HTTP_STATUSES or 500 <= status <= 599:
+                            raise _TransientMetricBackendError(
+                                f"VictoriaMetrics export transient HTTP {status}"
+                            )
                         raise _PermanentMetricBackendError(
-                            f"VictoriaMetrics stream protocol error: {exc}"
-                        ) from exc
-
-                    if not chunk:
-                        continue
-                    progress.bytes_read += len(chunk)
-                    # Enforce 2 MiB ceiling BEFORE extending pending buffer or parsing JSON.
-                    if progress.bytes_read > max_stream_bytes:
-                        raise _StreamByteLimitExceeded(
-                            f"Streamed VictoriaMetrics response exceeded {max_stream_bytes} bytes"
+                            f"VictoriaMetrics export permanent HTTP {status}"
                         )
-                    pending.extend(chunk)
 
-                    while True:
-                        nl_idx = pending.find(b"\n")
-                        if nl_idx == -1:
-                            break
-                        line_bytes = bytes(pending[:nl_idx])
-                        del pending[: nl_idx + 1]
-                        if not line_bytes.strip():
-                            continue
+                    raw_wm = response.headers.get(WATERMARK_HEADER_NAME)
+                    if raw_wm is not None:
+                        try:
+                            header_watermark = _parse_watermark_header(raw_wm)
+                        except QueryResponseValidationError as exc:
+                            raise _PermanentMetricBackendError(str(exc)) from exc
+
+                    raw_content_length = response.headers.get("Content-Length")
+                    if raw_content_length is not None:
+                        try:
+                            declared_len = int(raw_content_length.strip())
+                        except ValueError as exc:
+                            raise _PermanentMetricBackendError(
+                                "Invalid Content-Length header from VictoriaMetrics"
+                            ) from exc
+                        if declared_len < 0:
+                            raise _PermanentMetricBackendError(
+                                "Negative Content-Length header from VictoriaMetrics"
+                            )
+                        if declared_len > max_stream_bytes:
+                            raise _StreamByteLimitExceeded(
+                                f"Declared Content-Length {declared_len} exceeds {max_stream_bytes} bytes"
+                            )
+
+                    pending = bytearray()
+                    byte_iter = response.aiter_bytes(chunk_size=stream_chunk_bytes)
+                    try:
+                        while True:
+                            step_t = _step_timeout()
+                            if step_t <= 0.0:
+                                progress.timed_out = True
+                                raise _TransientMetricBackendError(
+                                    "Monotonic deadline expired while streaming VictoriaMetrics response"
+                                )
+                            try:
+                                async with asyncio.timeout(step_t):
+                                    chunk = await byte_iter.__anext__()
+                            except StopAsyncIteration:
+                                break
+                            except (
+                                TimeoutError,
+                                httpx.TimeoutException,
+                                httpx.NetworkError,
+                            ) as exc:
+                                if isinstance(
+                                    exc, (TimeoutError, httpx.TimeoutException)
+                                ):
+                                    progress.timed_out = True
+                                raise _TransientMetricBackendError(
+                                    f"VictoriaMetrics stream interrupted or timed out: {exc}"
+                                ) from exc
+                            except httpx.HTTPError as exc:
+                                raise _PermanentMetricBackendError(
+                                    f"VictoriaMetrics stream protocol error: {exc}"
+                                ) from exc
+
+                            if not chunk:
+                                continue
+                            progress.bytes_read += len(chunk)
+                            # Enforce 2 MiB ceiling BEFORE extending pending buffer or parsing JSON.
+                            if progress.bytes_read > max_stream_bytes:
+                                raise _StreamByteLimitExceeded(
+                                    f"Streamed VictoriaMetrics response exceeded {max_stream_bytes} bytes"
+                                )
+                            pending.extend(chunk)
+
+                            while True:
+                                nl_idx = pending.find(b"\n")
+                                if nl_idx == -1:
+                                    break
+                                line_bytes = bytes(pending[:nl_idx])
+                                del pending[: nl_idx + 1]
+                                if not line_bytes.strip():
+                                    continue
+                                parsed_samples = _parse_and_validate_export_line(
+                                    line_bytes,
+                                    request=request,
+                                    batch_metric_set=batch_metric_set,
+                                    eligible_service_set=eligible_service_set,
+                                    progress=progress,
+                                    max_rows_per_request=max_rows_per_request,
+                                )
+                                batch_samples.extend(parsed_samples)
+                    finally:
+                        if isinstance(byte_iter, AsyncGenerator):
+                            await byte_iter.aclose()
+
+                    if pending.strip():
                         parsed_samples = _parse_and_validate_export_line(
-                            line_bytes,
+                            bytes(pending),
                             request=request,
                             batch_metric_set=batch_metric_set,
                             eligible_service_set=eligible_service_set,
@@ -1221,25 +1299,32 @@ class ScopedMetricReader:
                             max_rows_per_request=max_rows_per_request,
                         )
                         batch_samples.extend(parsed_samples)
-            finally:
-                if isinstance(byte_iter, AsyncGenerator):
-                    await byte_iter.aclose()
 
-            if pending.strip():
-                parsed_samples = _parse_and_validate_export_line(
-                    bytes(pending),
-                    request=request,
-                    batch_metric_set=batch_metric_set,
-                    eligible_service_set=eligible_service_set,
-                    progress=progress,
-                    max_rows_per_request=max_rows_per_request,
-                )
-                batch_samples.extend(parsed_samples)
-
-            return batch_samples, header_watermark
-        finally:
-            # Close ONLY the response stream; never close the caller's AsyncClient.
-            await stream_cm.__aexit__(None, None, None)
+                    return batch_samples, header_watermark
+                finally:
+                    # Close ONLY the response stream; never close the caller's AsyncClient.
+                    await stream_cm.__aexit__(None, None, None)
+            except BaseException as exc:
+                if attempt_span is not None and not isinstance(
+                    exc, asyncio.CancelledError
+                ):
+                    if progress.timed_out or isinstance(exc, TimeoutError):
+                        attempt_span.classify_failure(
+                            failure_code="QUERY_TIMEOUT",
+                            status="TIMEOUT",
+                            recoverable=True,
+                        )
+                    elif isinstance(exc, _TransientMetricBackendError):
+                        attempt_span.classify_failure(
+                            failure_code="CONTEXT_FAILURE",
+                            recoverable=True,
+                        )
+                    else:
+                        attempt_span.classify_failure(
+                            failure_code="CONTEXT_FAILURE",
+                            recoverable=False,
+                        )
+                raise
 
     async def read_metrics(
         self,
@@ -1249,6 +1334,9 @@ class ScopedMetricReader:
         remaining_query_budget_seconds: float | None = None,
         remaining_run_deadline_seconds: float | None = None,
         clock_ns: Callable[[], int] | None = None,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> ScopedMetricReadResult:
         """Execute a bounded, strictly scoped VictoriaMetrics read.
 
@@ -1257,331 +1345,451 @@ class ScopedMetricReader:
         provider failures, limits, scope rejections, and stale watermarks return a
         fail-closed ``ScopedMetricReadResult`` with 0 retained samples.
         """
-        # 1. Pre-dispatch strict revalidation of request, policy, and budget inputs
-        if type(request) is not ScopedMetricReadRequest:
-            raise RCAContextAssemblyError(
-                "ScopedMetricReadRequest instance required",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.INVALID_HANDOFF,
-                    recoverable=False,
-                ),
-            )
-        try:
-            validated_request = _fresh(request, ScopedMetricReadRequest)
-        except Exception as exc:
-            raise RCAContextAssemblyError(
-                "Invalid or tampered ScopedMetricReadRequest",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.INVALID_HANDOFF,
-                    recoverable=False,
-                ),
-            ) from exc
-
-        try:
-            validated_policy = validate_rca_policy_before_dispatch(
-                validated_request.policy
-            )
-        except RCALimitError as exc:
-            raise RCAContextLimitError(
-                "RCA policy exceeds 256 KiB ceiling",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.LIMIT_EXCEEDED,
-                    recoverable=False,
-                ),
-            ) from exc
-        except Exception as exc:
-            raise RCAContextAssemblyError(
-                "RCA policy failed pre-dispatch validation",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.INVALID_HANDOFF,
-                    recoverable=False,
-                ),
-            ) from exc
-
-        if budget is not None:
-            if (
-                remaining_query_budget_seconds is not None
-                or remaining_run_deadline_seconds is not None
-                or clock_ns is not None
-            ):
-                raise RCAContextAssemblyError(
-                    "Cannot pass remaining_query_budget_seconds, remaining_run_deadline_seconds, "
-                    "or clock_ns alongside an explicit ProviderRequestBudget",
-                    failure=RCAFailure(
-                        stage="INPUT",
-                        code=FailureCode.INVALID_HANDOFF,
-                        recoverable=False,
-                    ),
-                )
-            if not isinstance(budget, ProviderRequestBudget):
-                raise RCAContextAssemblyError(
-                    "ProviderRequestBudget instance required when budget is supplied",
-                    failure=RCAFailure(
-                        stage="INPUT",
-                        code=FailureCode.INVALID_HANDOFF,
-                        recoverable=False,
-                    ),
-                )
-            if budget.policy != validated_policy:
-                raise RCAContextAssemblyError(
-                    "ProviderRequestBudget policy does not match request policy",
-                    failure=RCAFailure(
-                        stage="INPUT",
-                        code=FailureCode.INVALID_HANDOFF,
-                        recoverable=False,
-                    ),
-                )
-            active_budget = budget
-        else:
-            active_budget = ProviderRequestBudget(
-                validated_policy,
-                remaining_query_budget_seconds=remaining_query_budget_seconds,
-                remaining_run_deadline_seconds=remaining_run_deadline_seconds,
-                clock_ns=time.monotonic_ns if clock_ns is None else clock_ns,
-            )
-
-        start_ns = active_budget.now_ns()
-        vm_cap = active_budget.provider_cap(RCAProviderId.VICTORIAMETRICS)
-        max_rows = validated_policy.query_budget.max_rows_per_request
-        max_stream_bytes = validated_policy.query_budget.max_streamed_response_bytes
-        stream_chunk_bytes = validated_policy.query_budget.stream_chunk_bytes
-        max_watermark_lag = timedelta(
-            seconds=validated_policy.freshness.max_provider_watermark_lag_seconds
-        )
-        min_fresh_watermark = (
-            validated_request.reference_last_seen_at - max_watermark_lag
+        from app.rca.observability import (
+            active_observer,
+            default_unauthenticated_provenance,
+            safe_merge_provenance,
         )
 
-        batches = plan_metric_export_batches(validated_request.metric_names, vm_cap)
-        eligible_service_set = frozenset(validated_request.eligible_service_names)
-
-        requests_charged = 0
-        requests_dispatched = 0
-        batches_completed = 0
-        raw_samples_parsed = 0
-        duplicate_samples_deduped = 0
-        total_bytes_read = 0
-        max_single_response_bytes = 0
-        truncated = False
-
-        observed_watermark: datetime | None = (
-            validated_request.watermark_input.watermark_at
-            if validated_request.watermark_input is not None
+        obs = active_observer(observer)
+        obs_prov = (
+            observation_provenance
+            if obs is not None and observation_provenance is not None
+            else default_unauthenticated_provenance()
+            if obs is not None
             else None
         )
-
-        def _make_accounting(retained: int) -> ProviderRequestAccounting:
-            return ProviderRequestAccounting(
-                provider=RCAProviderId.VICTORIAMETRICS,
-                requests_charged=requests_charged,
-                requests_dispatched=requests_dispatched,
-                batches_planned=len(batches),
-                batches_completed=batches_completed,
-                raw_samples_parsed=raw_samples_parsed,
-                unique_samples_retained=retained,
-                duplicate_samples_deduped=duplicate_samples_deduped,
-                total_bytes_read=total_bytes_read,
-                max_single_response_bytes=max_single_response_bytes,
-                elapsed_ns=max(0, active_budget.now_ns() - start_ns),
+        read_cm: AbstractContextManager[Any] = (
+            obs.operation(
+                "provider.metrics_read",
+                route="METRIC_READER",
+                provenance=obs_prov,
+                parent_operation_id=parent_operation_id,
+                provider_id="victoriametrics",
             )
+            if obs is not None and obs_prov is not None
+            else nullcontext(None)
+        )
 
-        def _stale_result(stale_wm: datetime) -> ScopedMetricReadResult:
-            return ScopedMetricReadResult(
-                coverage=ProviderCoverage(
-                    provider=RCAProviderId.VICTORIAMETRICS.value,
-                    available=False,
-                    reason=MissingReason.UNAVAILABLE,
-                    truncated=False,
-                ),
-                samples=(),
-                failure=None,
-                watermark_at=stale_wm,
-                watermark_status="STALE",
-                staleness_reason="PROVIDER_WATERMARK_STALE",
-                accounting=_make_accounting(0),
-            )
-
-        def _failure_result(
-            *,
-            code: FailureCode,
-            recoverable: bool,
-        ) -> ScopedMetricReadResult:
-            wm_status: Literal["FRESH", "NOT_REPORTED"] = (
-                "FRESH" if observed_watermark is not None else "NOT_REPORTED"
-            )
-            return ScopedMetricReadResult(
-                coverage=ProviderCoverage(
-                    provider=RCAProviderId.VICTORIAMETRICS.value,
-                    available=False,
-                    reason=MissingReason.PROVIDER_FAILURE,
-                    truncated=False,
-                ),
-                samples=(),
-                failure=RCAFailure(
-                    stage="CONTEXT",
-                    code=code,
-                    recoverable=recoverable,
-                ),
-                watermark_at=observed_watermark,
-                watermark_status=wm_status,
-                staleness_reason=None,
-                accounting=_make_accounting(0),
-            )
-
-        # 2. Pre-dispatch deterministic watermark freshness gate (FS-06: 0 HTTP calls)
-        if observed_watermark is not None and observed_watermark < min_fresh_watermark:
-            return _stale_result(observed_watermark)
-
-        client = await self._get_client()
-        seen_by_event_id: dict[UUID, ProjectedRuntimeMetric] = {}
-
-        # 3. Deterministic batch execution (zero retries, pre-dispatch slot charging)
-        for batch_metrics in batches:
-            status, effective_timeout = active_budget.reserve_request(
-                RCAProviderId.VICTORIAMETRICS
-            )
-            if status == "DEADLINE_EXPIRED":
-                # FS-11: dispatch 0 calls, discard any partial batches
-                return _failure_result(
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=True,
-                )
-            if status == "CAP_EXHAUSTED":
-                if batches_completed == 0:
-                    # Global request budget was already exhausted before batch 1
-                    return _failure_result(
-                        code=FailureCode.CONTEXT_FAILURE,
-                        recoverable=False,
-                    )
-                # FS-07: request cap exhausted with remaining planned batches -> truncated
-                truncated = True
-                break
-            if status == "PROVIDER_DISABLED":
-                return _failure_result(
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=False,
-                )
-
-            requests_charged += 1
-            progress = _BatchProgress()
-
+        with read_cm as read_span:
             try:
-                batch_samples, header_wm = await self._stream_single_batch(
-                    client=client,
-                    request=validated_request,
-                    batch_metrics=batch_metrics,
-                    eligible_service_set=eligible_service_set,
-                    effective_timeout=effective_timeout,
-                    budget=active_budget,
-                    max_stream_bytes=max_stream_bytes,
-                    stream_chunk_bytes=stream_chunk_bytes,
-                    max_rows_per_request=max_rows,
-                    progress=progress,
+                # 1. Pre-dispatch strict revalidation of request, policy, and budget inputs
+                if type(request) is not ScopedMetricReadRequest:
+                    raise RCAContextAssemblyError(
+                        "ScopedMetricReadRequest instance required",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.INVALID_HANDOFF,
+                            recoverable=False,
+                        ),
+                    )
+                try:
+                    validated_request = _fresh(request, ScopedMetricReadRequest)
+                except Exception as exc:
+                    raise RCAContextAssemblyError(
+                        "Invalid or tampered ScopedMetricReadRequest",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.INVALID_HANDOFF,
+                            recoverable=False,
+                        ),
+                    ) from exc
+
+                try:
+                    validated_policy = validate_rca_policy_before_dispatch(
+                        validated_request.policy
+                    )
+                except RCALimitError as exc:
+                    raise RCAContextLimitError(
+                        "RCA policy exceeds 256 KiB ceiling",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.LIMIT_EXCEEDED,
+                            recoverable=False,
+                        ),
+                    ) from exc
+                except Exception as exc:
+                    raise RCAContextAssemblyError(
+                        "RCA policy failed pre-dispatch validation",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.INVALID_HANDOFF,
+                            recoverable=False,
+                        ),
+                    ) from exc
+
+                if read_span is not None:
+                    obs_prov = safe_merge_provenance(
+                        obs_prov,
+                        tenant_id=str(validated_request.tenant_id),
+                        environment=validated_request.environment,
+                        config_version=validated_policy.policy_version,
+                        config_fingerprint=compute_policy_fingerprint(validated_policy),
+                    )
+                    read_span.bind(obs_prov)
+
+                if budget is not None:
+                    if (
+                        remaining_query_budget_seconds is not None
+                        or remaining_run_deadline_seconds is not None
+                        or clock_ns is not None
+                    ):
+                        raise RCAContextAssemblyError(
+                            "Cannot pass remaining_query_budget_seconds, remaining_run_deadline_seconds, "
+                            "or clock_ns alongside an explicit ProviderRequestBudget",
+                            failure=RCAFailure(
+                                stage="INPUT",
+                                code=FailureCode.INVALID_HANDOFF,
+                                recoverable=False,
+                            ),
+                        )
+                    if not isinstance(budget, ProviderRequestBudget):
+                        raise RCAContextAssemblyError(
+                            "ProviderRequestBudget instance required when budget is supplied",
+                            failure=RCAFailure(
+                                stage="INPUT",
+                                code=FailureCode.INVALID_HANDOFF,
+                                recoverable=False,
+                            ),
+                        )
+                    if budget.policy != validated_policy:
+                        raise RCAContextAssemblyError(
+                            "ProviderRequestBudget policy does not match request policy",
+                            failure=RCAFailure(
+                                stage="INPUT",
+                                code=FailureCode.INVALID_HANDOFF,
+                                recoverable=False,
+                            ),
+                        )
+                    active_budget = budget
+                else:
+                    active_budget = ProviderRequestBudget(
+                        validated_policy,
+                        remaining_query_budget_seconds=remaining_query_budget_seconds,
+                        remaining_run_deadline_seconds=remaining_run_deadline_seconds,
+                        clock_ns=time.monotonic_ns if clock_ns is None else clock_ns,
+                    )
+
+                start_ns = active_budget.now_ns()
+                vm_cap = active_budget.provider_cap(RCAProviderId.VICTORIAMETRICS)
+                max_rows = validated_policy.query_budget.max_rows_per_request
+                max_stream_bytes = (
+                    validated_policy.query_budget.max_streamed_response_bytes
                 )
-            except (_StreamByteLimitExceeded, _RowLimitExceeded):
-                if progress.dispatched:
-                    requests_dispatched += 1
-                total_bytes_read += progress.bytes_read
-                if progress.bytes_read > max_single_response_bytes:
-                    max_single_response_bytes = progress.bytes_read
-                raw_samples_parsed += progress.raw_count
-                # FS-13: >2 MiB stream or >1,000 samples in one request -> LIMIT_EXCEEDED
-                return _failure_result(
-                    code=FailureCode.LIMIT_EXCEEDED,
-                    recoverable=False,
+                stream_chunk_bytes = validated_policy.query_budget.stream_chunk_bytes
+                max_watermark_lag = timedelta(
+                    seconds=validated_policy.freshness.max_provider_watermark_lag_seconds
                 )
-            except _TransientMetricBackendError:
-                if progress.dispatched:
-                    requests_dispatched += 1
-                total_bytes_read += progress.bytes_read
-                if progress.bytes_read > max_single_response_bytes:
-                    max_single_response_bytes = progress.bytes_read
-                raw_samples_parsed += progress.raw_count
-                # FS-11: outage, timeout, 408/429/5xx -> recoverable CONTEXT_FAILURE
-                return _failure_result(
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=True,
-                )
-            except _PermanentMetricBackendError:
-                if progress.dispatched:
-                    requests_dispatched += 1
-                total_bytes_read += progress.bytes_read
-                if progress.bytes_read > max_single_response_bytes:
-                    max_single_response_bytes = progress.bytes_read
-                raw_samples_parsed += progress.raw_count
-                # FS-12 / FS-14 / FS-15: 4xx, malformed, foreign scope, truth leak
-                return _failure_result(
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=False,
+                min_fresh_watermark = (
+                    validated_request.reference_last_seen_at - max_watermark_lag
                 )
 
-            if progress.dispatched:
-                requests_dispatched += 1
-            raw_samples_parsed += progress.raw_count
-            total_bytes_read += progress.bytes_read
-            if progress.bytes_read > max_single_response_bytes:
-                max_single_response_bytes = progress.bytes_read
+                batches = plan_metric_export_batches(
+                    validated_request.metric_names, vm_cap
+                )
+                eligible_service_set = frozenset(
+                    validated_request.eligible_service_names
+                )
 
-            if header_wm is not None:
-                if observed_watermark is None or header_wm < observed_watermark:
-                    observed_watermark = header_wm
-                if observed_watermark < min_fresh_watermark:
-                    # FS-06: short-circuit immediately on stale provider watermark & discard rows
+                requests_charged = 0
+                requests_dispatched = 0
+                batches_completed = 0
+                raw_samples_parsed = 0
+                duplicate_samples_deduped = 0
+                total_bytes_read = 0
+                max_single_response_bytes = 0
+                truncated = False
+
+                observed_watermark: datetime | None = (
+                    validated_request.watermark_input.watermark_at
+                    if validated_request.watermark_input is not None
+                    else None
+                )
+
+                def _make_accounting(retained: int) -> ProviderRequestAccounting:
+                    return ProviderRequestAccounting(
+                        provider=RCAProviderId.VICTORIAMETRICS,
+                        requests_charged=requests_charged,
+                        requests_dispatched=requests_dispatched,
+                        batches_planned=len(batches),
+                        batches_completed=batches_completed,
+                        raw_samples_parsed=raw_samples_parsed,
+                        unique_samples_retained=retained,
+                        duplicate_samples_deduped=duplicate_samples_deduped,
+                        total_bytes_read=total_bytes_read,
+                        max_single_response_bytes=max_single_response_bytes,
+                        elapsed_ns=max(0, active_budget.now_ns() - start_ns),
+                    )
+
+                def _record_result(
+                    res: ScopedMetricReadResult, *, timed_out: bool = False
+                ) -> ScopedMetricReadResult:
+                    if read_span is not None:
+                        if res.failure is not None:
+                            read_span.set_fields(reported_failure_count=1)
+                            read_span.fail(
+                                failure_code="QUERY_TIMEOUT"
+                                if timed_out
+                                else "CONTEXT_FAILURE",
+                                failure_type="RCAFailure",
+                                status="FAILURE",
+                                recoverable=res.failure.recoverable,
+                            )
+                        else:
+                            reason = (
+                                res.staleness_reason
+                                if res.staleness_reason is not None
+                                else "TRUNCATED"
+                                if res.coverage.truncated
+                                else None
+                            )
+                            read_span.set_fields(
+                                reported_failure_count=0,
+                                business_reason=reason,
+                            )
+                    return res
+
+                def _stale_result(stale_wm: datetime) -> ScopedMetricReadResult:
+                    return _record_result(
+                        ScopedMetricReadResult(
+                            coverage=ProviderCoverage(
+                                provider=RCAProviderId.VICTORIAMETRICS.value,
+                                available=False,
+                                reason=MissingReason.UNAVAILABLE,
+                                truncated=False,
+                            ),
+                            samples=(),
+                            failure=None,
+                            watermark_at=stale_wm,
+                            watermark_status="STALE",
+                            staleness_reason="PROVIDER_WATERMARK_STALE",
+                            accounting=_make_accounting(0),
+                        )
+                    )
+
+                def _failure_result(
+                    *,
+                    code: FailureCode,
+                    recoverable: bool,
+                    timed_out: bool = False,
+                ) -> ScopedMetricReadResult:
+                    wm_status: Literal["FRESH", "NOT_REPORTED"] = (
+                        "FRESH" if observed_watermark is not None else "NOT_REPORTED"
+                    )
+                    return _record_result(
+                        ScopedMetricReadResult(
+                            coverage=ProviderCoverage(
+                                provider=RCAProviderId.VICTORIAMETRICS.value,
+                                available=False,
+                                reason=MissingReason.PROVIDER_FAILURE,
+                                truncated=False,
+                            ),
+                            samples=(),
+                            failure=RCAFailure(
+                                stage="CONTEXT",
+                                code=code,
+                                recoverable=recoverable,
+                            ),
+                            watermark_at=observed_watermark,
+                            watermark_status=wm_status,
+                            staleness_reason=None,
+                            accounting=_make_accounting(0),
+                        ),
+                        timed_out=timed_out,
+                    )
+
+                # 2. Pre-dispatch deterministic watermark freshness gate (FS-06: 0 HTTP calls)
+                if (
+                    observed_watermark is not None
+                    and observed_watermark < min_fresh_watermark
+                ):
                     return _stale_result(observed_watermark)
 
-            # Conservative equal-row-cap truncation (FS-07)
-            if (
-                validated_policy.query_budget.equal_row_cap_is_truncated
-                and progress.raw_count == max_rows
-            ):
-                truncated = True
+                client = await self._get_client()
+                seen_by_event_id: dict[UUID, ProjectedRuntimeMetric] = {}
 
-            # Deduplicate identical event_ids; fail closed on conflicting duplicates (FS-12)
-            for sample in batch_samples:
-                existing = seen_by_event_id.get(sample.event_id)
-                if existing is not None:
-                    if existing != sample:
+                # 3. Deterministic batch execution (zero retries, pre-dispatch slot charging)
+                for batch_metrics in batches:
+                    status, effective_timeout = active_budget.reserve_request(
+                        RCAProviderId.VICTORIAMETRICS
+                    )
+                    if status == "DEADLINE_EXPIRED":
+                        # FS-11: dispatch 0 calls, discard any partial batches
+                        return _failure_result(
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=True,
+                            timed_out=True,
+                        )
+                    if status == "CAP_EXHAUSTED":
+                        if batches_completed == 0:
+                            # Global request budget was already exhausted before batch 1
+                            return _failure_result(
+                                code=FailureCode.CONTEXT_FAILURE,
+                                recoverable=False,
+                            )
+                        # FS-07: request cap exhausted with remaining planned batches -> truncated
+                        truncated = True
+                        break
+                    if status == "PROVIDER_DISABLED":
                         return _failure_result(
                             code=FailureCode.CONTEXT_FAILURE,
                             recoverable=False,
                         )
-                    duplicate_samples_deduped += 1
-                else:
-                    seen_by_event_id[sample.event_id] = sample
 
-            batches_completed += 1
+                    requests_charged += 1
+                    progress = _BatchProgress()
 
-        # 4. Post-fetch header watermark freshness check (FS-06 discards all fetched rows)
-        if observed_watermark is not None and observed_watermark < min_fresh_watermark:
-            return _stale_result(observed_watermark)
+                    try:
+                        if obs is not None:
+                            batch_samples, header_wm = await self._stream_single_batch(
+                                client=client,
+                                request=validated_request,
+                                batch_metrics=batch_metrics,
+                                eligible_service_set=eligible_service_set,
+                                effective_timeout=effective_timeout,
+                                budget=active_budget,
+                                max_stream_bytes=max_stream_bytes,
+                                stream_chunk_bytes=stream_chunk_bytes,
+                                max_rows_per_request=max_rows,
+                                progress=progress,
+                                observer=obs,
+                                parent_operation_id=read_span.operation_id
+                                if read_span is not None
+                                else None,
+                                observation_provenance=obs_prov,
+                                request_index=requests_charged,
+                            )
+                        else:
+                            batch_samples, header_wm = await self._stream_single_batch(
+                                client=client,
+                                request=validated_request,
+                                batch_metrics=batch_metrics,
+                                eligible_service_set=eligible_service_set,
+                                effective_timeout=effective_timeout,
+                                budget=active_budget,
+                                max_stream_bytes=max_stream_bytes,
+                                stream_chunk_bytes=stream_chunk_bytes,
+                                max_rows_per_request=max_rows,
+                                progress=progress,
+                            )
+                    except (_StreamByteLimitExceeded, _RowLimitExceeded):
+                        if progress.dispatched:
+                            requests_dispatched += 1
+                        total_bytes_read += progress.bytes_read
+                        if progress.bytes_read > max_single_response_bytes:
+                            max_single_response_bytes = progress.bytes_read
+                        raw_samples_parsed += progress.raw_count
+                        # FS-13: >2 MiB stream or >1,000 samples in one request -> LIMIT_EXCEEDED
+                        return _failure_result(
+                            code=FailureCode.LIMIT_EXCEEDED,
+                            recoverable=False,
+                        )
+                    except _TransientMetricBackendError:
+                        if progress.dispatched:
+                            requests_dispatched += 1
+                        total_bytes_read += progress.bytes_read
+                        if progress.bytes_read > max_single_response_bytes:
+                            max_single_response_bytes = progress.bytes_read
+                        raw_samples_parsed += progress.raw_count
+                        # FS-11: outage, timeout, 408/429/5xx -> recoverable CONTEXT_FAILURE
+                        return _failure_result(
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=True,
+                            timed_out=progress.timed_out,
+                        )
+                    except _PermanentMetricBackendError:
+                        if progress.dispatched:
+                            requests_dispatched += 1
+                        total_bytes_read += progress.bytes_read
+                        if progress.bytes_read > max_single_response_bytes:
+                            max_single_response_bytes = progress.bytes_read
+                        raw_samples_parsed += progress.raw_count
+                        # FS-12 / FS-14 / FS-15: 4xx, malformed, foreign scope, truth leak
+                        return _failure_result(
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=False,
+                        )
 
-        ordered_samples = tuple(
-            sorted(
-                seen_by_event_id.values(),
-                key=lambda s: (s.timestamp, str(s.event_id)),
-            )
-        )
-        wm_status_final: Literal["FRESH", "NOT_REPORTED"] = (
-            "FRESH" if observed_watermark is not None else "NOT_REPORTED"
-        )
-        return ScopedMetricReadResult(
-            coverage=ProviderCoverage(
-                provider=RCAProviderId.VICTORIAMETRICS.value,
-                available=True,
-                reason=None,
-                truncated=truncated,
-            ),
-            samples=ordered_samples,
-            failure=None,
-            watermark_at=observed_watermark,
-            watermark_status=wm_status_final,
-            staleness_reason=None,
-            accounting=_make_accounting(len(ordered_samples)),
-        )
+                    if progress.dispatched:
+                        requests_dispatched += 1
+                    raw_samples_parsed += progress.raw_count
+                    total_bytes_read += progress.bytes_read
+                    if progress.bytes_read > max_single_response_bytes:
+                        max_single_response_bytes = progress.bytes_read
+
+                    if header_wm is not None:
+                        if observed_watermark is None or header_wm < observed_watermark:
+                            observed_watermark = header_wm
+                        if observed_watermark < min_fresh_watermark:
+                            # FS-06: short-circuit immediately on stale provider watermark & discard rows
+                            return _stale_result(observed_watermark)
+
+                    # Conservative equal-row-cap truncation (FS-07)
+                    if (
+                        validated_policy.query_budget.equal_row_cap_is_truncated
+                        and progress.raw_count == max_rows
+                    ):
+                        truncated = True
+
+                    # Deduplicate identical event_ids; fail closed on conflicting duplicates (FS-12)
+                    for sample in batch_samples:
+                        existing = seen_by_event_id.get(sample.event_id)
+                        if existing is not None:
+                            if existing != sample:
+                                return _failure_result(
+                                    code=FailureCode.CONTEXT_FAILURE,
+                                    recoverable=False,
+                                )
+                            duplicate_samples_deduped += 1
+                        else:
+                            seen_by_event_id[sample.event_id] = sample
+
+                    batches_completed += 1
+
+                # 4. Post-fetch header watermark freshness check (FS-06 discards all fetched rows)
+                if (
+                    observed_watermark is not None
+                    and observed_watermark < min_fresh_watermark
+                ):
+                    return _stale_result(observed_watermark)
+
+                ordered_samples = tuple(
+                    sorted(
+                        seen_by_event_id.values(),
+                        key=lambda s: (s.timestamp, str(s.event_id)),
+                    )
+                )
+                wm_status_final: Literal["FRESH", "NOT_REPORTED"] = (
+                    "FRESH" if observed_watermark is not None else "NOT_REPORTED"
+                )
+                return _record_result(
+                    ScopedMetricReadResult(
+                        coverage=ProviderCoverage(
+                            provider=RCAProviderId.VICTORIAMETRICS.value,
+                            available=True,
+                            reason=None,
+                            truncated=truncated,
+                        ),
+                        samples=ordered_samples,
+                        failure=None,
+                        watermark_at=observed_watermark,
+                        watermark_status=wm_status_final,
+                        staleness_reason=None,
+                        accounting=_make_accounting(len(ordered_samples)),
+                    )
+                )
+            except BaseException as exc:
+                if read_span is not None and not isinstance(
+                    exc, asyncio.CancelledError
+                ):
+                    if isinstance(exc, (RCAContextAssemblyError, RCAContextLimitError)):
+                        read_span.classify_failure(
+                            failure_code="INVALID_HANDOFF"
+                            if exc.failure.stage == "INPUT"
+                            else "CONTEXT_FAILURE",
+                            recoverable=exc.failure.recoverable,
+                        )
+                raise
 
 
 # ---------------------------------------------------------------------------
@@ -2730,6 +2938,10 @@ class ScopedEvidenceReader:
         max_rows_per_request: int,
         prev_page_last_key: tuple[int | datetime, str] | None,
         progress: _BatchProgress,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
+        page_index: int | None = None,
     ) -> tuple[
         list[EvidenceRecord],
         int,
@@ -2738,169 +2950,249 @@ class ScopedEvidenceReader:
         datetime | None,
     ]:
         """Execute and stream one read-only POST /<alias>/_search page."""
-        request_deadline_ns = budget.now_ns() + int(effective_timeout * 1_000_000_000)
-
-        def _step_timeout() -> float:
-            rem_req = (request_deadline_ns - budget.now_ns()) / 1_000_000_000.0
-            return min(rem_req, budget.effective_timeout_seconds())
-
-        header_watermark: datetime | None = None
-        stream_cm = client.stream(
-            "POST",
-            self.search_url,
-            json=dsl,
-            headers={
-                "Accept": "application/json",
-                "Accept-Encoding": "identity",
-                "Content-Type": "application/json",
-            },
-            timeout=httpx.Timeout(effective_timeout),
-            auth=self._request_auth,
-            follow_redirects=False,
+        from app.rca.observability import (
+            active_observer,
+            default_unauthenticated_provenance,
         )
 
-        step_t = _step_timeout()
-        if step_t <= 0.0:
-            raise _TransientEvidenceBackendError(
-                "Monotonic deadline expired before OpenSearch page dispatch"
+        obs = active_observer(observer)
+        page_ordinal = (
+            page_index
+            if type(page_index) is int and page_index >= 1  # noqa: E721
+            else 1
+        )
+        attempt_prov = (
+            observation_provenance
+            if obs is not None and observation_provenance is not None
+            else default_unauthenticated_provenance()
+            if obs is not None
+            else None
+        )
+        attempt_cm: AbstractContextManager[Any] = (
+            obs.operation(
+                "provider.evidence_attempt",
+                route="EVIDENCE_PAGE_ATTEMPT",
+                provenance=attempt_prov,
+                parent_operation_id=parent_operation_id,
+                attempt_number=page_ordinal,
+                page_index=page_ordinal,
+                provider_id=request.provider.value,
+                network_send_started=False,
             )
+            if obs is not None and attempt_prov is not None
+            else nullcontext(None)
+        )
 
-        progress.dispatched = True
-        try:
-            async with asyncio.timeout(step_t):
-                response = await stream_cm.__aenter__()
-        except (TimeoutError, httpx.TimeoutException, httpx.NetworkError) as exc:
-            raise _TransientEvidenceBackendError(
-                f"OpenSearch search request failed or timed out: {exc}"
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise _PermanentEvidenceBackendError(
-                f"OpenSearch HTTP protocol error: {exc}"
-            ) from exc
+        with attempt_cm as attempt_span:
+            try:
+                request_deadline_ns = budget.now_ns() + int(
+                    effective_timeout * 1_000_000_000
+                )
 
-        try:
-            status = response.status_code
-            if status != 200:
-                if status in _TRANSIENT_HTTP_STATUSES or 500 <= status <= 599:
+                def _step_timeout() -> float:
+                    rem_req = (request_deadline_ns - budget.now_ns()) / 1_000_000_000.0
+                    return min(rem_req, budget.effective_timeout_seconds())
+
+                header_watermark: datetime | None = None
+                stream_cm = client.stream(
+                    "POST",
+                    self.search_url,
+                    json=dsl,
+                    headers={
+                        "Accept": "application/json",
+                        "Accept-Encoding": "identity",
+                        "Content-Type": "application/json",
+                    },
+                    timeout=httpx.Timeout(effective_timeout),
+                    auth=self._request_auth,
+                    follow_redirects=False,
+                )
+
+                step_t = _step_timeout()
+                if step_t <= 0.0:
+                    progress.timed_out = True
                     raise _TransientEvidenceBackendError(
-                        f"OpenSearch transient HTTP {status}"
+                        "Monotonic deadline expired before OpenSearch page dispatch"
                     )
-                raise _PermanentEvidenceBackendError(
-                    f"OpenSearch permanent HTTP {status}"
-                )
 
-            raw_wm = response.headers.get(WATERMARK_HEADER_NAME)
-            if raw_wm is not None:
+                progress.dispatched = True
+                if attempt_span is not None:
+                    attempt_span.set_fields(network_send_started=True)
                 try:
-                    header_watermark = _parse_watermark_header(raw_wm)
-                except QueryResponseValidationError as exc:
-                    raise _PermanentEvidenceBackendError(str(exc)) from exc
-
-            raw_content_length = response.headers.get("Content-Length")
-            if raw_content_length is not None:
-                try:
-                    declared_len = int(raw_content_length.strip())
-                except ValueError as exc:
-                    raise _PermanentEvidenceBackendError(
-                        "Invalid Content-Length header from OpenSearch"
+                    async with asyncio.timeout(step_t):
+                        response = await stream_cm.__aenter__()
+                except (
+                    TimeoutError,
+                    httpx.TimeoutException,
+                    httpx.NetworkError,
+                ) as exc:
+                    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+                        progress.timed_out = True
+                    raise _TransientEvidenceBackendError(
+                        f"OpenSearch search request failed or timed out: {exc}"
                     ) from exc
-                if declared_len < 0:
+                except httpx.HTTPError as exc:
                     raise _PermanentEvidenceBackendError(
-                        "Negative Content-Length header from OpenSearch"
-                    )
-                if declared_len > max_stream_bytes:
-                    raise _StreamByteLimitExceeded(
-                        f"Declared Content-Length {declared_len} exceeds {max_stream_bytes} bytes"
-                    )
+                        f"OpenSearch HTTP protocol error: {exc}"
+                    ) from exc
 
-            chunks: list[bytes] = []
-            byte_iter = response.aiter_bytes(chunk_size=stream_chunk_bytes)
-            try:
-                while True:
-                    step_t = _step_timeout()
-                    if step_t <= 0.0:
-                        raise _TransientEvidenceBackendError(
-                            "Monotonic deadline expired while streaming OpenSearch response"
-                        )
-                    try:
-                        async with asyncio.timeout(step_t):
-                            chunk = await byte_iter.__anext__()
-                    except StopAsyncIteration:
-                        break
-                    except (
-                        TimeoutError,
-                        httpx.TimeoutException,
-                        httpx.NetworkError,
-                    ) as exc:
-                        raise _TransientEvidenceBackendError(
-                            f"OpenSearch stream interrupted or timed out: {exc}"
-                        ) from exc
-                    except httpx.HTTPError as exc:
+                try:
+                    status = response.status_code
+                    if status != 200:
+                        if status == 408:
+                            progress.timed_out = True
+                        if status in _TRANSIENT_HTTP_STATUSES or 500 <= status <= 599:
+                            raise _TransientEvidenceBackendError(
+                                f"OpenSearch transient HTTP {status}"
+                            )
                         raise _PermanentEvidenceBackendError(
-                            f"OpenSearch stream protocol error: {exc}"
+                            f"OpenSearch permanent HTTP {status}"
+                        )
+
+                    raw_wm = response.headers.get(WATERMARK_HEADER_NAME)
+                    if raw_wm is not None:
+                        try:
+                            header_watermark = _parse_watermark_header(raw_wm)
+                        except QueryResponseValidationError as exc:
+                            raise _PermanentEvidenceBackendError(str(exc)) from exc
+
+                    raw_content_length = response.headers.get("Content-Length")
+                    if raw_content_length is not None:
+                        try:
+                            declared_len = int(raw_content_length.strip())
+                        except ValueError as exc:
+                            raise _PermanentEvidenceBackendError(
+                                "Invalid Content-Length header from OpenSearch"
+                            ) from exc
+                        if declared_len < 0:
+                            raise _PermanentEvidenceBackendError(
+                                "Negative Content-Length header from OpenSearch"
+                            )
+                        if declared_len > max_stream_bytes:
+                            raise _StreamByteLimitExceeded(
+                                f"Declared Content-Length {declared_len} exceeds {max_stream_bytes} bytes"
+                            )
+
+                    chunks: list[bytes] = []
+                    byte_iter = response.aiter_bytes(chunk_size=stream_chunk_bytes)
+                    try:
+                        while True:
+                            step_t = _step_timeout()
+                            if step_t <= 0.0:
+                                progress.timed_out = True
+                                raise _TransientEvidenceBackendError(
+                                    "Monotonic deadline expired while streaming OpenSearch response"
+                                )
+                            try:
+                                async with asyncio.timeout(step_t):
+                                    chunk = await byte_iter.__anext__()
+                            except StopAsyncIteration:
+                                break
+                            except (
+                                TimeoutError,
+                                httpx.TimeoutException,
+                                httpx.NetworkError,
+                            ) as exc:
+                                if isinstance(
+                                    exc, (TimeoutError, httpx.TimeoutException)
+                                ):
+                                    progress.timed_out = True
+                                raise _TransientEvidenceBackendError(
+                                    f"OpenSearch stream interrupted or timed out: {exc}"
+                                ) from exc
+                            except httpx.HTTPError as exc:
+                                raise _PermanentEvidenceBackendError(
+                                    f"OpenSearch stream protocol error: {exc}"
+                                ) from exc
+
+                            if not chunk:
+                                continue
+                            progress.bytes_read += len(chunk)
+                            # Enforce 2 MiB ceiling BEFORE concatenating or parsing JSON.
+                            if progress.bytes_read > max_stream_bytes:
+                                raise _StreamByteLimitExceeded(
+                                    f"Streamed OpenSearch response exceeded {max_stream_bytes} bytes"
+                                )
+                            chunks.append(chunk)
+                    finally:
+                        if isinstance(byte_iter, AsyncGenerator):
+                            await byte_iter.aclose()
+
+                    raw_bytes = b"".join(chunks)
+                    try:
+                        raw_text = raw_bytes.decode("utf-8")
+                    except UnicodeDecodeError as exc:
+                        raise _PermanentEvidenceBackendError(
+                            f"Invalid UTF-8 in OpenSearch response: {exc}"
                         ) from exc
 
-                    if not chunk:
-                        continue
-                    progress.bytes_read += len(chunk)
-                    # Enforce 2 MiB ceiling BEFORE concatenating or parsing JSON.
-                    if progress.bytes_read > max_stream_bytes:
-                        raise _StreamByteLimitExceeded(
-                            f"Streamed OpenSearch response exceeded {max_stream_bytes} bytes"
+                    try:
+                        body = json.loads(
+                            raw_text,
+                            parse_constant=_reject_json_constant,
+                            object_pairs_hook=_reject_duplicate_json_keys,
                         )
-                    chunks.append(chunk)
-            finally:
-                if isinstance(byte_iter, AsyncGenerator):
-                    await byte_iter.aclose()
+                    except (
+                        json.JSONDecodeError,
+                        QueryResponseValidationError,
+                        ValueError,
+                    ) as exc:
+                        raise _PermanentEvidenceBackendError(
+                            f"Malformed JSON in OpenSearch response: {exc}"
+                        ) from exc
 
-            raw_bytes = b"".join(chunks)
-            try:
-                raw_text = raw_bytes.decode("utf-8")
-            except UnicodeDecodeError as exc:
-                raise _PermanentEvidenceBackendError(
-                    f"Invalid UTF-8 in OpenSearch response: {exc}"
-                ) from exc
+                    hit_count, last_wire_key, next_cursor = (
+                        _validate_raw_evidence_response_before_parse(
+                            body,
+                            max_rows_per_request=max_rows_per_request,
+                            prev_page_last_key=prev_page_last_key,
+                            progress=progress,
+                        )
+                    )
 
-            try:
-                body = json.loads(
-                    raw_text,
-                    parse_constant=_reject_json_constant,
-                    object_pairs_hook=_reject_duplicate_json_keys,
-                )
-            except (
-                json.JSONDecodeError,
-                QueryResponseValidationError,
-                ValueError,
-            ) as exc:
-                raise _PermanentEvidenceBackendError(
-                    f"Malformed JSON in OpenSearch response: {exc}"
-                ) from exc
+                    try:
+                        records = parse_evidence_response(body)
+                    except (QueryResponseValidationError, ValueError, TypeError) as exc:
+                        raise _PermanentEvidenceBackendError(
+                            f"OpenSearch response failed parse_evidence_response: {exc}"
+                        ) from exc
 
-            hit_count, last_wire_key, next_cursor = (
-                _validate_raw_evidence_response_before_parse(
-                    body,
-                    max_rows_per_request=max_rows_per_request,
-                    prev_page_last_key=prev_page_last_key,
-                    progress=progress,
-                )
-            )
+                    if len(records) != hit_count:
+                        raise _PermanentEvidenceBackendError(
+                            "Parsed EvidenceRecord count disagreed with raw hit count"
+                        )
 
-            try:
-                records = parse_evidence_response(body)
-            except (QueryResponseValidationError, ValueError, TypeError) as exc:
-                raise _PermanentEvidenceBackendError(
-                    f"OpenSearch response failed parse_evidence_response: {exc}"
-                ) from exc
-
-            if len(records) != hit_count:
-                raise _PermanentEvidenceBackendError(
-                    "Parsed EvidenceRecord count disagreed with raw hit count"
-                )
-
-            return records, hit_count, last_wire_key, next_cursor, header_watermark
-        finally:
-            # Close ONLY the response stream; never close the caller's AsyncClient.
-            await stream_cm.__aexit__(None, None, None)
+                    return (
+                        records,
+                        hit_count,
+                        last_wire_key,
+                        next_cursor,
+                        header_watermark,
+                    )
+                finally:
+                    # Close ONLY the response stream; never close the caller's AsyncClient.
+                    await stream_cm.__aexit__(None, None, None)
+            except BaseException as exc:
+                if attempt_span is not None and not isinstance(
+                    exc, asyncio.CancelledError
+                ):
+                    if progress.timed_out or isinstance(exc, TimeoutError):
+                        attempt_span.classify_failure(
+                            failure_code="QUERY_TIMEOUT",
+                            status="TIMEOUT",
+                            recoverable=True,
+                        )
+                    elif isinstance(exc, _TransientEvidenceBackendError):
+                        attempt_span.classify_failure(
+                            failure_code="CONTEXT_FAILURE",
+                            recoverable=True,
+                        )
+                    else:
+                        attempt_span.classify_failure(
+                            failure_code="CONTEXT_FAILURE",
+                            recoverable=False,
+                        )
+                raise
 
     async def read_evidence(
         self,
@@ -2910,6 +3202,9 @@ class ScopedEvidenceReader:
         remaining_query_budget_seconds: float | None = None,
         remaining_run_deadline_seconds: float | None = None,
         clock_ns: Callable[[], int] | None = None,
+        observer: RCAObserver | None = None,
+        parent_operation_id: str | None = None,
+        observation_provenance: RCAObservationProvenance | None = None,
     ) -> ScopedEvidenceReadResult:
         """Execute a bounded, strictly scoped OpenSearch log or change read.
 
@@ -2921,540 +3216,678 @@ class ScopedEvidenceReader:
         watermarks return a fail-closed ``ScopedEvidenceReadResult`` with 0
         retained records or evidence items.
         """
-        # 1. Pre-dispatch strict revalidation of request, policy, and budget inputs
-        if type(request) is not ScopedEvidenceReadRequest:
-            raise RCAContextAssemblyError(
-                "ScopedEvidenceReadRequest instance required",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.INVALID_HANDOFF,
-                    recoverable=False,
-                ),
-            )
-        try:
-            validated_request = _fresh(request, ScopedEvidenceReadRequest)
-        except Exception as exc:
-            raise RCAContextAssemblyError(
-                "Invalid or tampered ScopedEvidenceReadRequest",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.INVALID_HANDOFF,
-                    recoverable=False,
-                ),
-            ) from exc
-
-        try:
-            validated_policy = validate_rca_policy_before_dispatch(
-                validated_request.policy
-            )
-        except RCALimitError as exc:
-            raise RCAContextLimitError(
-                "RCA policy exceeds 256 KiB ceiling",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.LIMIT_EXCEEDED,
-                    recoverable=False,
-                ),
-            ) from exc
-        except Exception as exc:
-            raise RCAContextAssemblyError(
-                "RCA policy failed pre-dispatch validation",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.INVALID_HANDOFF,
-                    recoverable=False,
-                ),
-            ) from exc
-
-        if budget is not None:
-            if (
-                remaining_query_budget_seconds is not None
-                or remaining_run_deadline_seconds is not None
-                or clock_ns is not None
-            ):
-                raise RCAContextAssemblyError(
-                    "Cannot pass remaining_query_budget_seconds, remaining_run_deadline_seconds, "
-                    "or clock_ns alongside an explicit ProviderRequestBudget",
-                    failure=RCAFailure(
-                        stage="INPUT",
-                        code=FailureCode.INVALID_HANDOFF,
-                        recoverable=False,
-                    ),
-                )
-            if not isinstance(budget, ProviderRequestBudget):
-                raise RCAContextAssemblyError(
-                    "ProviderRequestBudget instance required when budget is supplied",
-                    failure=RCAFailure(
-                        stage="INPUT",
-                        code=FailureCode.INVALID_HANDOFF,
-                        recoverable=False,
-                    ),
-                )
-            if budget.policy != validated_policy:
-                raise RCAContextAssemblyError(
-                    "ProviderRequestBudget policy does not match request policy",
-                    failure=RCAFailure(
-                        stage="INPUT",
-                        code=FailureCode.INVALID_HANDOFF,
-                        recoverable=False,
-                    ),
-                )
-            active_budget = budget
-        else:
-            active_budget = ProviderRequestBudget(
-                validated_policy,
-                remaining_query_budget_seconds=remaining_query_budget_seconds,
-                remaining_run_deadline_seconds=remaining_run_deadline_seconds,
-                clock_ns=time.monotonic_ns if clock_ns is None else clock_ns,
-            )
-
-        provider = validated_request.provider
-        start_ns = active_budget.now_ns()
-
-        # 2. FS-01: Optional opensearch_changes remains disabled when policy disables it
-        if not active_budget.provider_enabled(provider):
-            return ScopedEvidenceReadResult(
-                provider=provider,
-                enabled=False,
-                coverage=None,
-                projected_logs=(),
-                projected_changes=(),
-                evidence=(),
-                quarantined_control_marker_count=0,
-                failure=None,
-                watermark_at=None,
-                watermark_status="NOT_REPORTED",
-                staleness_reason=None,
-                accounting=ProviderRequestAccounting(
-                    provider=provider,
-                    requests_charged=0,
-                    requests_dispatched=0,
-                    batches_planned=0,
-                    batches_completed=0,
-                    raw_samples_parsed=0,
-                    unique_samples_retained=0,
-                    duplicate_samples_deduped=0,
-                    total_bytes_read=0,
-                    max_single_response_bytes=0,
-                    elapsed_ns=max(0, active_budget.now_ns() - start_ns),
-                ),
-            )
-
-        provider_cap = active_budget.provider_cap(provider)
-        max_rows = validated_policy.query_budget.max_rows_per_request
-        max_stream_bytes = validated_policy.query_budget.max_streamed_response_bytes
-        stream_chunk_bytes = validated_policy.query_budget.stream_chunk_bytes
-        max_watermark_lag = timedelta(
-            seconds=validated_policy.freshness.max_provider_watermark_lag_seconds
-        )
-        max_negative_ingested_skew = timedelta(
-            seconds=validated_policy.freshness.max_negative_ingested_skew_seconds
-        )
-        min_fresh_watermark = (
-            validated_request.reference_last_seen_at - max_watermark_lag
+        from app.rca.observability import (
+            active_observer,
+            default_unauthenticated_provenance,
+            safe_merge_provenance,
         )
 
-        eligible_service_set = frozenset(validated_request.eligible_service_names)
-        service_map: dict[str, UUID] = {
-            m.service_name: m.service_id for m in validated_request.service_name_to_id
-        }
-        expected_event_type = (
-            EventType.LOG
-            if provider == RCAProviderId.OPENSEARCH_LOGS
-            else EventType.SYSTEM
-        )
-
-        requests_charged = 0
-        requests_dispatched = 0
-        pages_completed = 0
-        raw_hits_parsed = 0
-        duplicate_records_deduped = 0
-        total_bytes_read = 0
-        max_single_response_bytes = 0
-        truncated = False
-
-        observed_watermark: datetime | None = (
-            validated_request.watermark_input.watermark_at
-            if validated_request.watermark_input is not None
+        obs = active_observer(observer)
+        obs_prov = (
+            observation_provenance
+            if obs is not None and observation_provenance is not None
+            else default_unauthenticated_provenance()
+            if obs is not None
             else None
         )
-
-        def _make_accounting(retained: int) -> ProviderRequestAccounting:
-            return ProviderRequestAccounting(
-                provider=provider,
-                requests_charged=requests_charged,
-                requests_dispatched=requests_dispatched,
-                batches_planned=provider_cap,
-                batches_completed=pages_completed,
-                raw_samples_parsed=raw_hits_parsed,
-                unique_samples_retained=retained,
-                duplicate_samples_deduped=duplicate_records_deduped,
-                total_bytes_read=total_bytes_read,
-                max_single_response_bytes=max_single_response_bytes,
-                elapsed_ns=max(0, active_budget.now_ns() - start_ns),
+        read_cm: AbstractContextManager[Any] = (
+            obs.operation(
+                "provider.evidence_read",
+                route="EVIDENCE_READER",
+                provenance=obs_prov,
+                parent_operation_id=parent_operation_id,
             )
+            if obs is not None and obs_prov is not None
+            else nullcontext(None)
+        )
 
-        def _stale_result(stale_wm: datetime) -> ScopedEvidenceReadResult:
-            return ScopedEvidenceReadResult(
-                provider=provider,
-                enabled=True,
-                coverage=ProviderCoverage(
-                    provider=provider.value,
-                    available=False,
-                    reason=MissingReason.UNAVAILABLE,
-                    truncated=False,
-                ),
-                projected_logs=(),
-                projected_changes=(),
-                evidence=(),
-                quarantined_control_marker_count=0,
-                failure=None,
-                watermark_at=stale_wm,
-                watermark_status="STALE",
-                staleness_reason="PROVIDER_WATERMARK_STALE",
-                accounting=_make_accounting(0),
-            )
-
-        def _failure_result(
-            *,
-            code: FailureCode,
-            recoverable: bool,
-        ) -> ScopedEvidenceReadResult:
-            wm_status: Literal["FRESH", "NOT_REPORTED"] = (
-                "FRESH" if observed_watermark is not None else "NOT_REPORTED"
-            )
-            return ScopedEvidenceReadResult(
-                provider=provider,
-                enabled=True,
-                coverage=ProviderCoverage(
-                    provider=provider.value,
-                    available=False,
-                    reason=MissingReason.PROVIDER_FAILURE,
-                    truncated=False,
-                ),
-                projected_logs=(),
-                projected_changes=(),
-                evidence=(),
-                quarantined_control_marker_count=0,
-                failure=RCAFailure(
-                    stage="CONTEXT",
-                    code=code,
-                    recoverable=recoverable,
-                ),
-                watermark_at=observed_watermark,
-                watermark_status=wm_status,
-                staleness_reason=None,
-                accounting=_make_accounting(0),
-            )
-
-        # 3. Pre-dispatch deterministic watermark freshness gate (FS-06: 0 HTTP calls)
-        if observed_watermark is not None and observed_watermark < min_fresh_watermark:
-            return _stale_result(observed_watermark)
-
-        client = await self._get_client()
-        seen_logs: dict[UUID, ProjectedRuntimeLog] = {}
-        seen_changes: dict[UUID, ProjectedOperationalChange] = {}
-        seen_quarantined: dict[UUID, QuarantinedControlMarker] = {}
-
-        prev_page_last_key: tuple[int | datetime, str] | None = None
-        search_after: list[int | str] | None = None
-
-        # 4. Deterministic search_after pagination up to provider_cap (0 retries)
-        while pages_completed < provider_cap:
-            status, effective_timeout = active_budget.reserve_request(provider)
-            if status == "DEADLINE_EXPIRED":
-                # FS-11: dispatch 0 calls, discard any earlier page rows
-                return _failure_result(
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=True,
-                )
-            if status == "CAP_EXHAUSTED":
-                if pages_completed == 0:
-                    return _failure_result(
-                        code=FailureCode.CONTEXT_FAILURE,
-                        recoverable=False,
-                    )
-                # FS-07: cap exhausted with remaining pages -> truncated
-                truncated = True
-                break
-            if status == "PROVIDER_DISABLED":
-                return _failure_result(
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=False,
-                )
-
-            requests_charged += 1
-            progress = _BatchProgress()
-            dsl = build_scoped_evidence_dsl(
-                provider=provider,
-                tenant_id=validated_request.tenant_id,
-                environment=validated_request.environment,
-                eligible_service_names=validated_request.eligible_service_names,
-                window_start=validated_request.window_start,
-                effective_window_end=validated_request.effective_window_end,
-                max_rows_per_request=max_rows,
-                search_after=search_after,
-            )
-
+        with read_cm as read_span:
             try:
-                (
-                    page_records,
-                    hit_count,
-                    last_wire_key,
-                    next_cursor,
-                    header_wm,
-                ) = await self._stream_single_page(
-                    client=client,
-                    request=validated_request,
-                    dsl=dsl,
-                    effective_timeout=effective_timeout,
-                    budget=active_budget,
-                    max_stream_bytes=max_stream_bytes,
-                    stream_chunk_bytes=stream_chunk_bytes,
-                    max_rows_per_request=max_rows,
-                    prev_page_last_key=prev_page_last_key,
-                    progress=progress,
-                )
-            except (_StreamByteLimitExceeded, _RowLimitExceeded):
-                if progress.dispatched:
-                    requests_dispatched += 1
-                total_bytes_read += progress.bytes_read
-                if progress.bytes_read > max_single_response_bytes:
-                    max_single_response_bytes = progress.bytes_read
-                raw_hits_parsed += progress.raw_count
-                return _failure_result(
-                    code=FailureCode.LIMIT_EXCEEDED,
-                    recoverable=False,
-                )
-            except _TransientEvidenceBackendError:
-                if progress.dispatched:
-                    requests_dispatched += 1
-                total_bytes_read += progress.bytes_read
-                if progress.bytes_read > max_single_response_bytes:
-                    max_single_response_bytes = progress.bytes_read
-                raw_hits_parsed += progress.raw_count
-                return _failure_result(
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=True,
-                )
-            except _PermanentEvidenceBackendError:
-                if progress.dispatched:
-                    requests_dispatched += 1
-                total_bytes_read += progress.bytes_read
-                if progress.bytes_read > max_single_response_bytes:
-                    max_single_response_bytes = progress.bytes_read
-                raw_hits_parsed += progress.raw_count
-                return _failure_result(
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=False,
-                )
-
-            if progress.dispatched:
-                requests_dispatched += 1
-            raw_hits_parsed += hit_count
-            total_bytes_read += progress.bytes_read
-            if progress.bytes_read > max_single_response_bytes:
-                max_single_response_bytes = progress.bytes_read
-
-            if header_wm is not None:
-                if observed_watermark is None or header_wm < observed_watermark:
-                    observed_watermark = header_wm
-                if observed_watermark < min_fresh_watermark:
-                    # FS-06: short-circuit immediately on stale header watermark & discard rows
-                    return _stale_result(observed_watermark)
-
-            # 5. Post-fetch scope, window, ingest-skew, and truth-boundary projection
-            for record in page_records:
-                if (
-                    record.tenant_id != validated_request.tenant_id
-                    or record.environment != validated_request.environment
-                    or record.service not in eligible_service_set
-                    or record.event_type != expected_event_type
-                ):
-                    # FS-14: foreign scope or wrong event_type rejects entire response
-                    return _failure_result(
-                        code=FailureCode.CONTEXT_FAILURE,
-                        recoverable=False,
+                # 1. Pre-dispatch strict revalidation of request, policy, and budget inputs
+                if type(request) is not ScopedEvidenceReadRequest:
+                    raise RCAContextAssemblyError(
+                        "ScopedEvidenceReadRequest instance required",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.INVALID_HANDOFF,
+                            recoverable=False,
+                        ),
                     )
-                if record.event_time.utcoffset() != timedelta(
-                    0
-                ) or record.ingested_at.utcoffset() != timedelta(0):
-                    return _failure_result(
-                        code=FailureCode.CONTEXT_FAILURE,
-                        recoverable=False,
-                    )
-                if (
-                    record.event_time < validated_request.window_start
-                    or record.event_time > validated_request.effective_window_end
-                ):
-                    # FS-14: out-of-window record rejects fail-closed
-                    return _failure_result(
-                        code=FailureCode.CONTEXT_FAILURE,
-                        recoverable=False,
-                    )
-                if record.ingested_at < record.event_time - max_negative_ingested_skew:
-                    # FS-12 / P02: impossible negative ingested_at skew fails closed
-                    return _failure_result(
-                        code=FailureCode.CONTEXT_FAILURE,
-                        recoverable=False,
-                    )
+                try:
+                    validated_request = _fresh(request, ScopedEvidenceReadRequest)
+                except Exception as exc:
+                    raise RCAContextAssemblyError(
+                        "Invalid or tampered ScopedEvidenceReadRequest",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.INVALID_HANDOFF,
+                            recoverable=False,
+                        ),
+                    ) from exc
 
                 try:
-                    # Validate operational fields that the frozen projection strips.
-                    for field in ("request_id", "route", "error_type", "resource_kind"):
-                        value = record.payload.get(field)
-                        if value is not None:
-                            if type(value) is not str:  # noqa: E721
-                                raise RCAContractError(
-                                    "Invalid operational metadata type"
-                                )
-                            _reject_masquerade_token(value, field)
-                    if record.trace_id is not None and contains_unsafe_rca_text(
-                        record.trace_id
+                    validated_policy = validate_rca_policy_before_dispatch(
+                        validated_request.policy
+                    )
+                except RCALimitError as exc:
+                    raise RCAContextLimitError(
+                        "RCA policy exceeds 256 KiB ceiling",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.LIMIT_EXCEEDED,
+                            recoverable=False,
+                        ),
+                    ) from exc
+                except Exception as exc:
+                    raise RCAContextAssemblyError(
+                        "RCA policy failed pre-dispatch validation",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.INVALID_HANDOFF,
+                            recoverable=False,
+                        ),
+                    ) from exc
+
+                if read_span is not None:
+                    obs_prov = safe_merge_provenance(
+                        obs_prov,
+                        tenant_id=str(validated_request.tenant_id),
+                        environment=validated_request.environment,
+                        config_version=validated_policy.policy_version,
+                        config_fingerprint=compute_policy_fingerprint(validated_policy),
+                    )
+                    read_span.bind(obs_prov)
+                    read_span.set_fields(provider_id=validated_request.provider.value)
+
+                if budget is not None:
+                    if (
+                        remaining_query_budget_seconds is not None
+                        or remaining_run_deadline_seconds is not None
+                        or clock_ns is not None
                     ):
-                        raise RCAContractError("Unsafe trace identifier")
-                    projected, quarantined = project_evidence_record(record)
-                except (RCAContractError, ValueError, TypeError):
-                    # FS-15 / FS-12: forbidden truth key, undeclared field, unallowlisted
-                    # marker, masquerade token, or invalid skew fails closed
-                    return _failure_result(
-                        code=FailureCode.CONTEXT_FAILURE,
-                        recoverable=False,
+                        raise RCAContextAssemblyError(
+                            "Cannot pass remaining_query_budget_seconds, remaining_run_deadline_seconds, "
+                            "or clock_ns alongside an explicit ProviderRequestBudget",
+                            failure=RCAFailure(
+                                stage="INPUT",
+                                code=FailureCode.INVALID_HANDOFF,
+                                recoverable=False,
+                            ),
+                        )
+                    if not isinstance(budget, ProviderRequestBudget):
+                        raise RCAContextAssemblyError(
+                            "ProviderRequestBudget instance required when budget is supplied",
+                            failure=RCAFailure(
+                                stage="INPUT",
+                                code=FailureCode.INVALID_HANDOFF,
+                                recoverable=False,
+                            ),
+                        )
+                    if budget.policy != validated_policy:
+                        raise RCAContextAssemblyError(
+                            "ProviderRequestBudget policy does not match request policy",
+                            failure=RCAFailure(
+                                stage="INPUT",
+                                code=FailureCode.INVALID_HANDOFF,
+                                recoverable=False,
+                            ),
+                        )
+                    active_budget = budget
+                else:
+                    active_budget = ProviderRequestBudget(
+                        validated_policy,
+                        remaining_query_budget_seconds=remaining_query_budget_seconds,
+                        remaining_run_deadline_seconds=remaining_run_deadline_seconds,
+                        clock_ns=time.monotonic_ns if clock_ns is None else clock_ns,
                     )
 
-                if quarantined is not None:
-                    # 6 known simulator control markers are quarantined and never
-                    # become runtime or deployment evidence (D54-07 / FS-15).
-                    if (
-                        quarantined.event_id in seen_logs
-                        or quarantined.event_id in seen_changes
-                    ):
+                provider = validated_request.provider
+                start_ns = active_budget.now_ns()
+
+                def _record_result(
+                    res: ScopedEvidenceReadResult, *, timed_out: bool = False
+                ) -> ScopedEvidenceReadResult:
+                    if read_span is not None:
+                        if res.failure is not None:
+                            read_span.set_fields(reported_failure_count=1)
+                            read_span.fail(
+                                failure_code="QUERY_TIMEOUT"
+                                if timed_out
+                                else "CONTEXT_FAILURE",
+                                failure_type="RCAFailure",
+                                status="FAILURE",
+                                recoverable=res.failure.recoverable,
+                            )
+                        else:
+                            reason = (
+                                "PROVIDER_DISABLED"
+                                if not res.enabled
+                                else res.staleness_reason
+                                if res.staleness_reason is not None
+                                else "TRUNCATED"
+                                if res.coverage is not None and res.coverage.truncated
+                                else None
+                            )
+                            read_span.set_fields(
+                                reported_failure_count=0,
+                                business_reason=reason,
+                            )
+                    return res
+
+                # 2. FS-01: Optional opensearch_changes remains disabled when policy disables it
+                if not active_budget.provider_enabled(provider):
+                    return _record_result(
+                        ScopedEvidenceReadResult(
+                            provider=provider,
+                            enabled=False,
+                            coverage=None,
+                            projected_logs=(),
+                            projected_changes=(),
+                            evidence=(),
+                            quarantined_control_marker_count=0,
+                            failure=None,
+                            watermark_at=None,
+                            watermark_status="NOT_REPORTED",
+                            staleness_reason=None,
+                            accounting=ProviderRequestAccounting(
+                                provider=provider,
+                                requests_charged=0,
+                                requests_dispatched=0,
+                                batches_planned=0,
+                                batches_completed=0,
+                                raw_samples_parsed=0,
+                                unique_samples_retained=0,
+                                duplicate_samples_deduped=0,
+                                total_bytes_read=0,
+                                max_single_response_bytes=0,
+                                elapsed_ns=max(0, active_budget.now_ns() - start_ns),
+                            ),
+                        )
+                    )
+
+                provider_cap = active_budget.provider_cap(provider)
+                max_rows = validated_policy.query_budget.max_rows_per_request
+                max_stream_bytes = (
+                    validated_policy.query_budget.max_streamed_response_bytes
+                )
+                stream_chunk_bytes = validated_policy.query_budget.stream_chunk_bytes
+                max_watermark_lag = timedelta(
+                    seconds=validated_policy.freshness.max_provider_watermark_lag_seconds
+                )
+                max_negative_ingested_skew = timedelta(
+                    seconds=validated_policy.freshness.max_negative_ingested_skew_seconds
+                )
+                min_fresh_watermark = (
+                    validated_request.reference_last_seen_at - max_watermark_lag
+                )
+
+                eligible_service_set = frozenset(
+                    validated_request.eligible_service_names
+                )
+                service_map: dict[str, UUID] = {
+                    m.service_name: m.service_id
+                    for m in validated_request.service_name_to_id
+                }
+                expected_event_type = (
+                    EventType.LOG
+                    if provider == RCAProviderId.OPENSEARCH_LOGS
+                    else EventType.SYSTEM
+                )
+
+                requests_charged = 0
+                requests_dispatched = 0
+                pages_completed = 0
+                raw_hits_parsed = 0
+                duplicate_records_deduped = 0
+                total_bytes_read = 0
+                max_single_response_bytes = 0
+                truncated = False
+
+                observed_watermark: datetime | None = (
+                    validated_request.watermark_input.watermark_at
+                    if validated_request.watermark_input is not None
+                    else None
+                )
+
+                def _make_accounting(retained: int) -> ProviderRequestAccounting:
+                    return ProviderRequestAccounting(
+                        provider=provider,
+                        requests_charged=requests_charged,
+                        requests_dispatched=requests_dispatched,
+                        batches_planned=provider_cap,
+                        batches_completed=pages_completed,
+                        raw_samples_parsed=raw_hits_parsed,
+                        unique_samples_retained=retained,
+                        duplicate_samples_deduped=duplicate_records_deduped,
+                        total_bytes_read=total_bytes_read,
+                        max_single_response_bytes=max_single_response_bytes,
+                        elapsed_ns=max(0, active_budget.now_ns() - start_ns),
+                    )
+
+                def _stale_result(stale_wm: datetime) -> ScopedEvidenceReadResult:
+                    return _record_result(
+                        ScopedEvidenceReadResult(
+                            provider=provider,
+                            enabled=True,
+                            coverage=ProviderCoverage(
+                                provider=provider.value,
+                                available=False,
+                                reason=MissingReason.UNAVAILABLE,
+                                truncated=False,
+                            ),
+                            projected_logs=(),
+                            projected_changes=(),
+                            evidence=(),
+                            quarantined_control_marker_count=0,
+                            failure=None,
+                            watermark_at=stale_wm,
+                            watermark_status="STALE",
+                            staleness_reason="PROVIDER_WATERMARK_STALE",
+                            accounting=_make_accounting(0),
+                        )
+                    )
+
+                def _failure_result(
+                    *,
+                    code: FailureCode,
+                    recoverable: bool,
+                    timed_out: bool = False,
+                ) -> ScopedEvidenceReadResult:
+                    wm_status: Literal["FRESH", "NOT_REPORTED"] = (
+                        "FRESH" if observed_watermark is not None else "NOT_REPORTED"
+                    )
+                    return _record_result(
+                        ScopedEvidenceReadResult(
+                            provider=provider,
+                            enabled=True,
+                            coverage=ProviderCoverage(
+                                provider=provider.value,
+                                available=False,
+                                reason=MissingReason.PROVIDER_FAILURE,
+                                truncated=False,
+                            ),
+                            projected_logs=(),
+                            projected_changes=(),
+                            evidence=(),
+                            quarantined_control_marker_count=0,
+                            failure=RCAFailure(
+                                stage="CONTEXT",
+                                code=code,
+                                recoverable=recoverable,
+                            ),
+                            watermark_at=observed_watermark,
+                            watermark_status=wm_status,
+                            staleness_reason=None,
+                            accounting=_make_accounting(0),
+                        ),
+                        timed_out=timed_out,
+                    )
+
+                # 3. Pre-dispatch deterministic watermark freshness gate (FS-06: 0 HTTP calls)
+                if (
+                    observed_watermark is not None
+                    and observed_watermark < min_fresh_watermark
+                ):
+                    return _stale_result(observed_watermark)
+
+                client = await self._get_client()
+                seen_logs: dict[UUID, ProjectedRuntimeLog] = {}
+                seen_changes: dict[UUID, ProjectedOperationalChange] = {}
+                seen_quarantined: dict[UUID, QuarantinedControlMarker] = {}
+
+                prev_page_last_key: tuple[int | datetime, str] | None = None
+                search_after: list[int | str] | None = None
+
+                # 4. Deterministic search_after pagination up to provider_cap (0 retries)
+                while pages_completed < provider_cap:
+                    status, effective_timeout = active_budget.reserve_request(provider)
+                    if status == "DEADLINE_EXPIRED":
+                        # FS-11: dispatch 0 calls, discard any earlier page rows
                         return _failure_result(
                             code=FailureCode.CONTEXT_FAILURE,
-                            recoverable=False,
+                            recoverable=True,
+                            timed_out=True,
                         )
-                    existing_q = seen_quarantined.get(quarantined.event_id)
-                    if existing_q is not None:
-                        if existing_q != quarantined:
+                    if status == "CAP_EXHAUSTED":
+                        if pages_completed == 0:
                             return _failure_result(
                                 code=FailureCode.CONTEXT_FAILURE,
                                 recoverable=False,
                             )
-                        duplicate_records_deduped += 1
-                    else:
-                        seen_quarantined[quarantined.event_id] = quarantined
-                    continue
+                        # FS-07: cap exhausted with remaining pages -> truncated
+                        truncated = True
+                        break
+                    if status == "PROVIDER_DISABLED":
+                        return _failure_result(
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=False,
+                        )
+
+                    requests_charged += 1
+                    progress = _BatchProgress()
+                    dsl = build_scoped_evidence_dsl(
+                        provider=provider,
+                        tenant_id=validated_request.tenant_id,
+                        environment=validated_request.environment,
+                        eligible_service_names=validated_request.eligible_service_names,
+                        window_start=validated_request.window_start,
+                        effective_window_end=validated_request.effective_window_end,
+                        max_rows_per_request=max_rows,
+                        search_after=search_after,
+                    )
+
+                    try:
+                        if obs is not None:
+                            (
+                                page_records,
+                                hit_count,
+                                last_wire_key,
+                                next_cursor,
+                                header_wm,
+                            ) = await self._stream_single_page(
+                                client=client,
+                                request=validated_request,
+                                dsl=dsl,
+                                effective_timeout=effective_timeout,
+                                budget=active_budget,
+                                max_stream_bytes=max_stream_bytes,
+                                stream_chunk_bytes=stream_chunk_bytes,
+                                max_rows_per_request=max_rows,
+                                prev_page_last_key=prev_page_last_key,
+                                progress=progress,
+                                observer=obs,
+                                parent_operation_id=read_span.operation_id
+                                if read_span is not None
+                                else None,
+                                observation_provenance=obs_prov,
+                                page_index=requests_charged,
+                            )
+                        else:
+                            (
+                                page_records,
+                                hit_count,
+                                last_wire_key,
+                                next_cursor,
+                                header_wm,
+                            ) = await self._stream_single_page(
+                                client=client,
+                                request=validated_request,
+                                dsl=dsl,
+                                effective_timeout=effective_timeout,
+                                budget=active_budget,
+                                max_stream_bytes=max_stream_bytes,
+                                stream_chunk_bytes=stream_chunk_bytes,
+                                max_rows_per_request=max_rows,
+                                prev_page_last_key=prev_page_last_key,
+                                progress=progress,
+                            )
+                    except (_StreamByteLimitExceeded, _RowLimitExceeded):
+                        if progress.dispatched:
+                            requests_dispatched += 1
+                        total_bytes_read += progress.bytes_read
+                        if progress.bytes_read > max_single_response_bytes:
+                            max_single_response_bytes = progress.bytes_read
+                        raw_hits_parsed += progress.raw_count
+                        return _failure_result(
+                            code=FailureCode.LIMIT_EXCEEDED,
+                            recoverable=False,
+                        )
+                    except _TransientEvidenceBackendError:
+                        if progress.dispatched:
+                            requests_dispatched += 1
+                        total_bytes_read += progress.bytes_read
+                        if progress.bytes_read > max_single_response_bytes:
+                            max_single_response_bytes = progress.bytes_read
+                        raw_hits_parsed += progress.raw_count
+                        return _failure_result(
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=True,
+                            timed_out=progress.timed_out,
+                        )
+                    except _PermanentEvidenceBackendError:
+                        if progress.dispatched:
+                            requests_dispatched += 1
+                        total_bytes_read += progress.bytes_read
+                        if progress.bytes_read > max_single_response_bytes:
+                            max_single_response_bytes = progress.bytes_read
+                        raw_hits_parsed += progress.raw_count
+                        return _failure_result(
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=False,
+                        )
+
+                    if progress.dispatched:
+                        requests_dispatched += 1
+                    raw_hits_parsed += hit_count
+                    total_bytes_read += progress.bytes_read
+                    if progress.bytes_read > max_single_response_bytes:
+                        max_single_response_bytes = progress.bytes_read
+
+                    if header_wm is not None:
+                        if observed_watermark is None or header_wm < observed_watermark:
+                            observed_watermark = header_wm
+                        if observed_watermark < min_fresh_watermark:
+                            # FS-06: short-circuit immediately on stale header watermark & discard rows
+                            return _stale_result(observed_watermark)
+
+                    # 5. Post-fetch scope, window, ingest-skew, and truth-boundary projection
+                    for record in page_records:
+                        if (
+                            record.tenant_id != validated_request.tenant_id
+                            or record.environment != validated_request.environment
+                            or record.service not in eligible_service_set
+                            or record.event_type != expected_event_type
+                        ):
+                            # FS-14: foreign scope or wrong event_type rejects entire response
+                            return _failure_result(
+                                code=FailureCode.CONTEXT_FAILURE,
+                                recoverable=False,
+                            )
+                        if record.event_time.utcoffset() != timedelta(
+                            0
+                        ) or record.ingested_at.utcoffset() != timedelta(0):
+                            return _failure_result(
+                                code=FailureCode.CONTEXT_FAILURE,
+                                recoverable=False,
+                            )
+                        if (
+                            record.event_time < validated_request.window_start
+                            or record.event_time
+                            > validated_request.effective_window_end
+                        ):
+                            # FS-14: out-of-window record rejects fail-closed
+                            return _failure_result(
+                                code=FailureCode.CONTEXT_FAILURE,
+                                recoverable=False,
+                            )
+                        if (
+                            record.ingested_at
+                            < record.event_time - max_negative_ingested_skew
+                        ):
+                            # FS-12 / P02: impossible negative ingested_at skew fails closed
+                            return _failure_result(
+                                code=FailureCode.CONTEXT_FAILURE,
+                                recoverable=False,
+                            )
+
+                        try:
+                            # Validate operational fields that the frozen projection strips.
+                            for field in (
+                                "request_id",
+                                "route",
+                                "error_type",
+                                "resource_kind",
+                            ):
+                                value = record.payload.get(field)
+                                if value is not None:
+                                    if type(value) is not str:  # noqa: E721
+                                        raise RCAContractError(
+                                            "Invalid operational metadata type"
+                                        )
+                                    _reject_masquerade_token(value, field)
+                            if record.trace_id is not None and contains_unsafe_rca_text(
+                                record.trace_id
+                            ):
+                                raise RCAContractError("Unsafe trace identifier")
+                            projected, quarantined = project_evidence_record(record)
+                        except (RCAContractError, ValueError, TypeError):
+                            # FS-15 / FS-12: forbidden truth key, undeclared field, unallowlisted
+                            # marker, masquerade token, or invalid skew fails closed
+                            return _failure_result(
+                                code=FailureCode.CONTEXT_FAILURE,
+                                recoverable=False,
+                            )
+
+                        if quarantined is not None:
+                            # 6 known simulator control markers are quarantined and never
+                            # become runtime or deployment evidence (D54-07 / FS-15).
+                            if (
+                                quarantined.event_id in seen_logs
+                                or quarantined.event_id in seen_changes
+                            ):
+                                return _failure_result(
+                                    code=FailureCode.CONTEXT_FAILURE,
+                                    recoverable=False,
+                                )
+                            existing_q = seen_quarantined.get(quarantined.event_id)
+                            if existing_q is not None:
+                                if existing_q != quarantined:
+                                    return _failure_result(
+                                        code=FailureCode.CONTEXT_FAILURE,
+                                        recoverable=False,
+                                    )
+                                duplicate_records_deduped += 1
+                            else:
+                                seen_quarantined[quarantined.event_id] = quarantined
+                            continue
+
+                        if provider == RCAProviderId.OPENSEARCH_LOGS:
+                            if not isinstance(projected, ProjectedRuntimeLog):
+                                return _failure_result(
+                                    code=FailureCode.CONTEXT_FAILURE,
+                                    recoverable=False,
+                                )
+                            if projected.event_id in seen_quarantined:
+                                return _failure_result(
+                                    code=FailureCode.CONTEXT_FAILURE,
+                                    recoverable=False,
+                                )
+                            existing_lg = seen_logs.get(projected.event_id)
+                            if existing_lg is not None:
+                                if existing_lg != projected:
+                                    return _failure_result(
+                                        code=FailureCode.CONTEXT_FAILURE,
+                                        recoverable=False,
+                                    )
+                                duplicate_records_deduped += 1
+                            else:
+                                seen_logs[projected.event_id] = projected
+                        else:
+                            if not isinstance(projected, ProjectedOperationalChange):
+                                return _failure_result(
+                                    code=FailureCode.CONTEXT_FAILURE,
+                                    recoverable=False,
+                                )
+                            if projected.event_id in seen_quarantined:
+                                return _failure_result(
+                                    code=FailureCode.CONTEXT_FAILURE,
+                                    recoverable=False,
+                                )
+                            existing_ch = seen_changes.get(projected.event_id)
+                            if existing_ch is not None:
+                                if existing_ch != projected:
+                                    return _failure_result(
+                                        code=FailureCode.CONTEXT_FAILURE,
+                                        recoverable=False,
+                                    )
+                                duplicate_records_deduped += 1
+                            else:
+                                seen_changes[projected.event_id] = projected
+
+                    pages_completed += 1
+
+                    # Pagination stop / truncation decision (FS-07)
+                    if hit_count < max_rows:
+                        break
+
+                    # hit_count == max_rows: check whether another page is permitted
+                    if (
+                        pages_completed >= provider_cap
+                        or active_budget.remaining_for(provider) == 0
+                    ):
+                        if validated_policy.query_budget.equal_row_cap_is_truncated:
+                            truncated = True
+                        break
+
+                    prev_page_last_key = last_wire_key
+                    search_after = next_cursor
+
+                # 6. Post-fetch watermark freshness gate (FS-06 discards all fetched rows)
+                if (
+                    observed_watermark is not None
+                    and observed_watermark < min_fresh_watermark
+                ):
+                    return _stale_result(observed_watermark)
+
+                ordered_logs = tuple(
+                    sorted(
+                        seen_logs.values(),
+                        key=lambda lg: (lg.event_time, str(lg.event_id)),
+                    )
+                )
+                ordered_changes = tuple(
+                    sorted(
+                        seen_changes.values(),
+                        key=lambda ch: (ch.event_time, str(ch.event_id)),
+                    )
+                )
 
                 if provider == RCAProviderId.OPENSEARCH_LOGS:
-                    if not isinstance(projected, ProjectedRuntimeLog):
-                        return _failure_result(
-                            code=FailureCode.CONTEXT_FAILURE,
-                            recoverable=False,
-                        )
-                    if projected.event_id in seen_quarantined:
-                        return _failure_result(
-                            code=FailureCode.CONTEXT_FAILURE,
-                            recoverable=False,
-                        )
-                    existing_lg = seen_logs.get(projected.event_id)
-                    if existing_lg is not None:
-                        if existing_lg != projected:
-                            return _failure_result(
-                                code=FailureCode.CONTEXT_FAILURE,
-                                recoverable=False,
-                            )
-                        duplicate_records_deduped += 1
-                    else:
-                        seen_logs[projected.event_id] = projected
+                    normalized_evidence = normalize_projected_logs(
+                        ordered_logs,
+                        service_name_to_id=service_map,
+                    )
+                    retained_count = len(ordered_logs)
                 else:
-                    if not isinstance(projected, ProjectedOperationalChange):
-                        return _failure_result(
-                            code=FailureCode.CONTEXT_FAILURE,
-                            recoverable=False,
+                    normalized_evidence = normalize_projected_operational_changes(
+                        ordered_changes,
+                        service_name_to_id=service_map,
+                    )
+                    retained_count = len(ordered_changes)
+
+                wm_status_final: Literal["FRESH", "NOT_REPORTED"] = (
+                    "FRESH" if observed_watermark is not None else "NOT_REPORTED"
+                )
+                return _record_result(
+                    ScopedEvidenceReadResult(
+                        provider=provider,
+                        enabled=True,
+                        coverage=ProviderCoverage(
+                            provider=provider.value,
+                            available=True,
+                            reason=None,
+                            truncated=truncated,
+                        ),
+                        projected_logs=ordered_logs,
+                        projected_changes=ordered_changes,
+                        evidence=normalized_evidence,
+                        quarantined_control_marker_count=len(seen_quarantined),
+                        failure=None,
+                        watermark_at=observed_watermark,
+                        watermark_status=wm_status_final,
+                        staleness_reason=None,
+                        accounting=_make_accounting(retained_count),
+                    )
+                )
+            except BaseException as exc:
+                if read_span is not None and not isinstance(
+                    exc, asyncio.CancelledError
+                ):
+                    if isinstance(exc, (RCAContextAssemblyError, RCAContextLimitError)):
+                        read_span.classify_failure(
+                            failure_code="INVALID_HANDOFF"
+                            if exc.failure.stage == "INPUT"
+                            else "CONTEXT_FAILURE",
+                            recoverable=exc.failure.recoverable,
                         )
-                    if projected.event_id in seen_quarantined:
-                        return _failure_result(
-                            code=FailureCode.CONTEXT_FAILURE,
-                            recoverable=False,
-                        )
-                    existing_ch = seen_changes.get(projected.event_id)
-                    if existing_ch is not None:
-                        if existing_ch != projected:
-                            return _failure_result(
-                                code=FailureCode.CONTEXT_FAILURE,
-                                recoverable=False,
-                            )
-                        duplicate_records_deduped += 1
-                    else:
-                        seen_changes[projected.event_id] = projected
-
-            pages_completed += 1
-
-            # Pagination stop / truncation decision (FS-07)
-            if hit_count < max_rows:
-                break
-
-            # hit_count == max_rows: check whether another page is permitted
-            if (
-                pages_completed >= provider_cap
-                or active_budget.remaining_for(provider) == 0
-            ):
-                if validated_policy.query_budget.equal_row_cap_is_truncated:
-                    truncated = True
-                break
-
-            prev_page_last_key = last_wire_key
-            search_after = next_cursor
-
-        # 6. Post-fetch watermark freshness gate (FS-06 discards all fetched rows)
-        if observed_watermark is not None and observed_watermark < min_fresh_watermark:
-            return _stale_result(observed_watermark)
-
-        ordered_logs = tuple(
-            sorted(
-                seen_logs.values(),
-                key=lambda lg: (lg.event_time, str(lg.event_id)),
-            )
-        )
-        ordered_changes = tuple(
-            sorted(
-                seen_changes.values(),
-                key=lambda ch: (ch.event_time, str(ch.event_id)),
-            )
-        )
-
-        if provider == RCAProviderId.OPENSEARCH_LOGS:
-            normalized_evidence = normalize_projected_logs(
-                ordered_logs,
-                service_name_to_id=service_map,
-            )
-            retained_count = len(ordered_logs)
-        else:
-            normalized_evidence = normalize_projected_operational_changes(
-                ordered_changes,
-                service_name_to_id=service_map,
-            )
-            retained_count = len(ordered_changes)
-
-        wm_status_final: Literal["FRESH", "NOT_REPORTED"] = (
-            "FRESH" if observed_watermark is not None else "NOT_REPORTED"
-        )
-        return ScopedEvidenceReadResult(
-            provider=provider,
-            enabled=True,
-            coverage=ProviderCoverage(
-                provider=provider.value,
-                available=True,
-                reason=None,
-                truncated=truncated,
-            ),
-            projected_logs=ordered_logs,
-            projected_changes=ordered_changes,
-            evidence=normalized_evidence,
-            quarantined_control_marker_count=len(seen_quarantined),
-            failure=None,
-            watermark_at=observed_watermark,
-            watermark_status=wm_status_final,
-            staleness_reason=None,
-            accounting=_make_accounting(retained_count),
-        )
+                raise

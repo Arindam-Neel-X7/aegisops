@@ -943,7 +943,6 @@ def test_module_is_contract_only_and_later_stages_remain_absent():
                 "run_until_complete",
             }
     for name in (
-        "observability.py",
         "confidence.py",
     ):
         assert not (REPO / "backend/app/rca" / name).exists()

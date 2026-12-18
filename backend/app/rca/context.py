@@ -21,6 +21,7 @@ import math
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Annotated, Any, Literal
@@ -73,7 +74,6 @@ from app.rca.models import (
     Revision,
 )
 from app.rca.serialization import (
-    validate_rca_input,
     serialize_rca_contract,
     deserialize_rca_contract,
 )
@@ -82,6 +82,8 @@ from app.simulator.interfaces import ServiceType
 
 if TYPE_CHECKING:
     from app.rca.adapters import ScopedMetricReader, ScopedEvidenceReader
+    from app.rca.observability import RCAObserver
+    from app.rca.observability_contracts import RCAObservationProvenance
 
 SUPPORTED_ADMISSION_SCHEMA_VERSION: Literal["rca-admitted-context/1.0"] = (
     "rca-admitted-context/1.0"
@@ -573,6 +575,9 @@ async def admit_rca_handoff_and_graph(
     topology_source: PinnedTopologySource,
     remaining_query_budget_seconds: float | None = None,
     remaining_run_deadline_seconds: float | None = None,
+    observer: RCAObserver | None = None,
+    parent_operation_id: str | None = None,
+    observation_provenance: RCAObservationProvenance | None = None,
 ) -> RCAGraphAdmissionOutcome:
     """Authenticate a raw Phase 4 handoff and pinned topology before any telemetry dispatch.
 
@@ -585,471 +590,635 @@ async def admit_rca_handoff_and_graph(
     - Produces an ``AdmittedGraphContext`` that is byte-identical across equivalent
       pre-pinned, Canonical, and Neo4j graph views.
     """
-    start_ns = time.monotonic_ns()
-
-    # 1. Strict request type & raw handoff 8 MiB ceiling check before any parse/dispatch
-    if type(request) is not RCAContextAdmissionRequest:
-        raise RCAContextAssemblyError(
-            "RCAContextAdmissionRequest instance required",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.INVALID_HANDOFF,
-                recoverable=False,
-            ),
-        )
-    if type(topology_source) is not PinnedTopologySource:
-        raise RCAContextAssemblyError(
-            "PinnedTopologySource instance required",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.INVALID_HANDOFF,
-                recoverable=False,
-            ),
-        )
-    if type(request.raw_handoff) is not bytes:  # noqa: E721
-        raise RCAContextAssemblyError(
-            "Original raw_handoff bytes required",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.INVALID_HANDOFF,
-                recoverable=False,
-            ),
-        )
-    if len(request.raw_handoff) > MAX_INPUT_BYTES:
-        raise RCAContextLimitError(
-            "RCA inbound handoff exceeds 8 MiB ceiling",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.LIMIT_EXCEEDED,
-                recoverable=False,
-            ),
-        )
-    validated_query_budget = _validate_budget_seconds(
-        remaining_query_budget_seconds, name="remaining_query_budget_seconds"
-    )
-    validated_run_deadline = _validate_budget_seconds(
-        remaining_run_deadline_seconds, name="remaining_run_deadline_seconds"
+    from app.rca.observability import (
+        active_observer,
+        default_unauthenticated_provenance,
+        observe_validate_rca_input,
+        provenance_from_validated_input,
+        safe_merge_provenance,
     )
 
-    # 2. Revalidate independent execution pins and policy BEFORE any provider dispatch
-    try:
-        if (
-            type(request.expected_tenant_id) is not UUID
-            or type(request.expected_incident_id) is not UUID
-            or type(request.expected_revision) is not int  # noqa: E721
-            or request.expected_revision < 1
-        ):
-            raise ValueError("Typed UUID/revision caller pins required")
-        execution = _fresh(request.execution, ExecutionPins)
-        expected_topology = _fresh(request.expected_topology, TopologySnapshotReference)
-        expected_blast_policy = _fresh(request.expected_blast_policy, BlastRadiusPolicy)
-        expected_env = _IDENTIFIER_ADAPTER.validate_python(request.expected_environment)
-        expected_rev_fp = _FINGERPRINT_ADAPTER.validate_python(
-            request.expected_revision_fingerprint
+    obs = active_observer(observer)
+    obs_prov = (
+        observation_provenance
+        if obs is not None and observation_provenance is not None
+        else default_unauthenticated_provenance()
+        if obs is not None
+        else None
+    )
+    admission_cm: AbstractContextManager[Any] = (
+        obs.operation(
+            "context.admission",
+            route="CONTEXT_ADMISSION",
+            provenance=obs_prov,
+            parent_operation_id=parent_operation_id,
         )
-        expected_handoff_fp = _FINGERPRINT_ADAPTER.validate_python(
-            request.expected_handoff_fingerprint
-        )
-    except Exception as exc:
-        raise RCAContextAssemblyError(
-            "Malformed caller-owned independent admission pins",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.INVALID_HANDOFF,
-                recoverable=False,
-            ),
-        ) from exc
+        if obs is not None and obs_prov is not None
+        else nullcontext(None)
+    )
+    failure_hint: tuple[str, str | None, bool | None] | None = None
 
-    try:
-        validated_policy = validate_rca_policy_before_dispatch(
-            request.policy,
-            expected_fingerprint=execution.policy_fingerprint,
-        )
-        policy_fp = compute_policy_fingerprint(validated_policy)
-    except RCALimitError as exc:
-        raise RCAContextLimitError(
-            "RCA policy exceeds 256 KiB ceiling",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.LIMIT_EXCEEDED,
-                recoverable=False,
-            ),
-        ) from exc
-    except Exception as exc:
-        raise RCAContextAssemblyError(
-            "RCA policy failed pre-dispatch validation or fingerprint check",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.INVALID_HANDOFF,
-                recoverable=False,
-            ),
-        ) from exc
-
-    if validated_policy.policy_version != execution.policy_version:
-        raise RCAContextAssemblyError(
-            "RCA policy_version does not match execution.policy_version pin",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.INVALID_HANDOFF,
-                recoverable=False,
-            ),
-        )
-
-    # Validate optional observation_cutoff UTCness pre-dispatch
-    observation_cutoff = request.observation_cutoff
-    if observation_cutoff is not None and (
-        not isinstance(observation_cutoff, datetime)
-        or observation_cutoff.utcoffset() != timedelta(0)
-    ):
-        raise RCAContextAssemblyError(
-            "observation_cutoff must be timezone-aware UTC",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.INVALID_HANDOFF,
-                recoverable=False,
-            ),
-        )
-
-    # 3. Validate exclusive pinned topology source (snapshot XOR provider)
-    has_snapshot = topology_source.snapshot is not None
-    has_provider = topology_source.provider is not None
-    if has_snapshot == has_provider:
-        raise RCAContextAssemblyError(
-            "Exactly one of topology_source.snapshot or topology_source.provider is required",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.TOPOLOGY_MISMATCH,
-                recoverable=False,
-            ),
-        )
-
-    topology_requests_charged: Literal[0, 1]
-    topology_source_kind: Literal["provided_snapshot", "canonical", "neo4j"]
-    if has_snapshot:
-        if type(topology_source.snapshot) is not TopologySnapshot:
-            raise RCAContextAssemblyError(
-                "Exact TopologySnapshot instance required",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.TOPOLOGY_MISMATCH,
-                    recoverable=False,
-                ),
-            )
+    with admission_cm as admission_span:
         try:
-            snapshot = _fresh(topology_source.snapshot, TopologySnapshot)
-        except Exception as exc:
-            raise RCAContextAssemblyError(
-                "Invalid or tampered pinned TopologySnapshot",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.TOPOLOGY_MISMATCH,
-                    recoverable=False,
-                ),
-            ) from exc
-        topology_requests_charged = 0
-        topology_source_kind = "provided_snapshot"
-    else:
-        provider = topology_source.provider
-        if type(provider) not in (CanonicalTopologyProvider, Neo4jTopologyProvider):
-            raise RCAContextAssemblyError(
-                "Unsupported topology provider; CanonicalTopologyProvider or Neo4jTopologyProvider required",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.TOPOLOGY_MISMATCH,
-                    recoverable=False,
-                ),
+            start_ns = time.monotonic_ns()
+
+            # 1. Strict request type & raw handoff 8 MiB ceiling check before any parse/dispatch
+            if type(request) is not RCAContextAdmissionRequest:
+                raise RCAContextAssemblyError(
+                    "RCAContextAdmissionRequest instance required",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.INVALID_HANDOFF,
+                        recoverable=False,
+                    ),
+                )
+            if type(topology_source) is not PinnedTopologySource:
+                raise RCAContextAssemblyError(
+                    "PinnedTopologySource instance required",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.INVALID_HANDOFF,
+                        recoverable=False,
+                    ),
+                )
+            if type(request.raw_handoff) is not bytes:  # noqa: E721
+                raise RCAContextAssemblyError(
+                    "Original raw_handoff bytes required",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.INVALID_HANDOFF,
+                        recoverable=False,
+                    ),
+                )
+            if len(request.raw_handoff) > MAX_INPUT_BYTES:
+                raise RCAContextLimitError(
+                    "RCA inbound handoff exceeds 8 MiB ceiling",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.LIMIT_EXCEEDED,
+                        recoverable=False,
+                    ),
+                )
+            validated_query_budget = _validate_budget_seconds(
+                remaining_query_budget_seconds, name="remaining_query_budget_seconds"
             )
-        assert provider is not None
-        topo_cfg = next(
-            p
-            for p in validated_policy.providers
-            if p.provider == RCAProviderId.TOPOLOGY
-        )
-        if topo_cfg.max_requests < 1:
-            raise RCAContextAssemblyError(
-                "Policy topology max_requests == 0 forbids remote topology provider fetch",
-                failure=RCAFailure(
-                    stage="CONTEXT",
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=False,
-                ),
+            validated_run_deadline = _validate_budget_seconds(
+                remaining_run_deadline_seconds, name="remaining_run_deadline_seconds"
             )
-        rem_query = (
-            validated_policy.query_budget.total_query_budget_seconds
-            if validated_query_budget is None
-            else validated_query_budget
-        )
-        rem_run = (
-            validated_policy.query_budget.run_deadline_seconds
-            if validated_run_deadline is None
-            else validated_run_deadline
-        )
-        effective_timeout = min(
-            validated_policy.query_budget.per_request_timeout_seconds,
-            rem_query,
-            rem_run,
-        )
-        if effective_timeout <= 0.0:
-            raise RCAContextAssemblyError(
-                "Monotonic query or run budget exhausted before topology fetch",
-                failure=RCAFailure(
-                    stage="CONTEXT",
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=True,
-                ),
+
+            # 2. Revalidate independent execution pins and policy BEFORE any provider dispatch
+            try:
+                if (
+                    type(request.expected_tenant_id) is not UUID
+                    or type(request.expected_incident_id) is not UUID
+                    or type(request.expected_revision) is not int  # noqa: E721
+                    or request.expected_revision < 1
+                ):
+                    raise ValueError("Typed UUID/revision caller pins required")
+                execution = _fresh(request.execution, ExecutionPins)
+                expected_topology = _fresh(
+                    request.expected_topology, TopologySnapshotReference
+                )
+                expected_blast_policy = _fresh(
+                    request.expected_blast_policy, BlastRadiusPolicy
+                )
+                expected_env = _IDENTIFIER_ADAPTER.validate_python(
+                    request.expected_environment
+                )
+                expected_rev_fp = _FINGERPRINT_ADAPTER.validate_python(
+                    request.expected_revision_fingerprint
+                )
+                expected_handoff_fp = _FINGERPRINT_ADAPTER.validate_python(
+                    request.expected_handoff_fingerprint
+                )
+            except Exception as exc:
+                raise RCAContextAssemblyError(
+                    "Malformed caller-owned independent admission pins",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.INVALID_HANDOFF,
+                        recoverable=False,
+                    ),
+                ) from exc
+
+            try:
+                validated_policy = validate_rca_policy_before_dispatch(
+                    request.policy,
+                    expected_fingerprint=execution.policy_fingerprint,
+                )
+                policy_fp = compute_policy_fingerprint(validated_policy)
+            except RCALimitError as exc:
+                raise RCAContextLimitError(
+                    "RCA policy exceeds 256 KiB ceiling",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.LIMIT_EXCEEDED,
+                        recoverable=False,
+                    ),
+                ) from exc
+            except Exception as exc:
+                raise RCAContextAssemblyError(
+                    "RCA policy failed pre-dispatch validation or fingerprint check",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.INVALID_HANDOFF,
+                        recoverable=False,
+                    ),
+                ) from exc
+
+            if validated_policy.policy_version != execution.policy_version:
+                failure_hint = ("TENANT_OR_VERSION_MISMATCH", None, False)
+                raise RCAContextAssemblyError(
+                    "RCA policy_version does not match execution.policy_version pin",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.INVALID_HANDOFF,
+                        recoverable=False,
+                    ),
+                )
+
+            if admission_span is not None:
+                obs_prov = safe_merge_provenance(
+                    obs_prov,
+                    config_version=validated_policy.policy_version,
+                    config_fingerprint=policy_fp,
+                    code_revision=execution.code_revision,
+                    executed_source_bundle_sha256=execution.executed_source_bundle_sha256,
+                )
+                admission_span.bind(obs_prov)
+
+            # Validate optional observation_cutoff UTCness pre-dispatch
+            observation_cutoff = request.observation_cutoff
+            if observation_cutoff is not None and (
+                not isinstance(observation_cutoff, datetime)
+                or observation_cutoff.utcoffset() != timedelta(0)
+            ):
+                raise RCAContextAssemblyError(
+                    "observation_cutoff must be timezone-aware UTC",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.INVALID_HANDOFF,
+                        recoverable=False,
+                    ),
+                )
+
+            # 3. Validate exclusive pinned topology source (snapshot XOR provider)
+            has_snapshot = topology_source.snapshot is not None
+            has_provider = topology_source.provider is not None
+            if has_snapshot == has_provider:
+                raise RCAContextAssemblyError(
+                    "Exactly one of topology_source.snapshot or topology_source.provider is required",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.TOPOLOGY_MISMATCH,
+                        recoverable=False,
+                    ),
+                )
+
+            topology_requests_charged: Literal[0, 1]
+            topology_source_kind: Literal["provided_snapshot", "canonical", "neo4j"]
+            if has_snapshot:
+                if type(topology_source.snapshot) is not TopologySnapshot:
+                    raise RCAContextAssemblyError(
+                        "Exact TopologySnapshot instance required",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.TOPOLOGY_MISMATCH,
+                            recoverable=False,
+                        ),
+                    )
+                try:
+                    snapshot = _fresh(topology_source.snapshot, TopologySnapshot)
+                except Exception as exc:
+                    raise RCAContextAssemblyError(
+                        "Invalid or tampered pinned TopologySnapshot",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.TOPOLOGY_MISMATCH,
+                            recoverable=False,
+                        ),
+                    ) from exc
+                topology_requests_charged = 0
+                topology_source_kind = "provided_snapshot"
+            else:
+                provider = topology_source.provider
+                if type(provider) not in (
+                    CanonicalTopologyProvider,
+                    Neo4jTopologyProvider,
+                ):
+                    raise RCAContextAssemblyError(
+                        "Unsupported topology provider; CanonicalTopologyProvider or Neo4jTopologyProvider required",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.TOPOLOGY_MISMATCH,
+                            recoverable=False,
+                        ),
+                    )
+                assert provider is not None
+                topo_cfg = next(
+                    p
+                    for p in validated_policy.providers
+                    if p.provider == RCAProviderId.TOPOLOGY
+                )
+                if topo_cfg.max_requests < 1:
+                    raise RCAContextAssemblyError(
+                        "Policy topology max_requests == 0 forbids remote topology provider fetch",
+                        failure=RCAFailure(
+                            stage="CONTEXT",
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=False,
+                        ),
+                    )
+                rem_query = (
+                    validated_policy.query_budget.total_query_budget_seconds
+                    if validated_query_budget is None
+                    else validated_query_budget
+                )
+                rem_run = (
+                    validated_policy.query_budget.run_deadline_seconds
+                    if validated_run_deadline is None
+                    else validated_run_deadline
+                )
+                effective_timeout = min(
+                    validated_policy.query_budget.per_request_timeout_seconds,
+                    rem_query,
+                    rem_run,
+                )
+                if effective_timeout <= 0.0:
+                    raise RCAContextAssemblyError(
+                        "Monotonic query or run budget exhausted before topology fetch",
+                        failure=RCAFailure(
+                            stage="CONTEXT",
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=True,
+                        ),
+                    )
+                topology_requests_charged = 1
+                topology_source_kind = (
+                    "canonical"
+                    if type(provider) is CanonicalTopologyProvider
+                    else "neo4j"
+                )
+                topo_cm: AbstractContextManager[Any] = (
+                    obs.operation(
+                        "context.topology_read",
+                        route="TOPOLOGY_PROVIDER_CALL",
+                        provenance=obs_prov,
+                        parent_operation_id=admission_span.operation_id
+                        if admission_span is not None
+                        else None,
+                        provider_id="topology",
+                        network_send_started=True,
+                    )
+                    if obs is not None and obs_prov is not None
+                    else nullcontext(None)
+                )
+                try:
+                    with topo_cm as topo_span:
+                        try:
+                            fetched = await asyncio.wait_for(
+                                provider.get_snapshot(
+                                    expected_version=expected_topology.topology_version
+                                ),
+                                timeout=effective_timeout,
+                            )
+                        except BaseException as exc:
+                            if topo_span is not None and not isinstance(
+                                exc, asyncio.CancelledError
+                            ):
+                                if isinstance(exc, TopologyVersionMismatchError):
+                                    topo_span.classify_failure(
+                                        failure_code="TENANT_OR_VERSION_MISMATCH",
+                                        recoverable=False,
+                                    )
+                                elif isinstance(exc, TopologyContractError):
+                                    topo_span.classify_failure(
+                                        failure_code="STALE_GRAPH",
+                                        recoverable=False,
+                                    )
+                                elif isinstance(exc, TopologyQueryLimitError):
+                                    topo_span.classify_failure(
+                                        failure_code="CONTEXT_FAILURE",
+                                        recoverable=False,
+                                    )
+                                elif isinstance(exc, TimeoutError):
+                                    topo_span.classify_failure(
+                                        failure_code="QUERY_TIMEOUT",
+                                        status="TIMEOUT",
+                                        recoverable=True,
+                                    )
+                                else:
+                                    topo_span.classify_failure(
+                                        failure_code="CONTEXT_FAILURE",
+                                        recoverable=True,
+                                    )
+                            raise
+                except (TopologyVersionMismatchError, TopologyContractError) as exc:
+                    failure_hint = (
+                        "TENANT_OR_VERSION_MISMATCH"
+                        if isinstance(exc, TopologyVersionMismatchError)
+                        else "STALE_GRAPH",
+                        None,
+                        False,
+                    )
+                    raise RCAContextAssemblyError(
+                        "Topology provider version or contract mismatch",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.TOPOLOGY_MISMATCH,
+                            recoverable=False,
+                        ),
+                    ) from exc
+                except TopologyQueryLimitError as exc:
+                    raise RCAContextLimitError(
+                        "Topology provider exceeded graph size limit",
+                        failure=RCAFailure(
+                            stage="CONTEXT",
+                            code=FailureCode.LIMIT_EXCEEDED,
+                            recoverable=False,
+                        ),
+                    ) from exc
+                except (asyncio.TimeoutError, TopologyProviderError) as exc:
+                    if isinstance(exc, TimeoutError):
+                        failure_hint = ("QUERY_TIMEOUT", "TIMEOUT", True)
+                    raise RCAContextAssemblyError(
+                        "Topology provider fetch failed or timed out",
+                        failure=RCAFailure(
+                            stage="CONTEXT",
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=True,
+                        ),
+                    ) from exc
+                except Exception as exc:
+                    raise RCAContextAssemblyError(
+                        "Unexpected topology provider failure",
+                        failure=RCAFailure(
+                            stage="CONTEXT",
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=True,
+                        ),
+                    ) from exc
+                try:
+                    if type(fetched) is not TopologySnapshot:
+                        raise ValueError(
+                            "Topology provider returned non-TopologySnapshot"
+                        )
+                    snapshot = _fresh(fetched, TopologySnapshot)
+                except Exception as exc:
+                    failure_hint = ("STALE_GRAPH", None, False)
+                    raise RCAContextAssemblyError(
+                        "Topology provider returned invalid TopologySnapshot",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.TOPOLOGY_MISMATCH,
+                            recoverable=False,
+                        ),
+                    ) from exc
+
+            # 4. Reconcile snapshot identity and fingerprint against independent expected_topology pin
+            actual_topo_pin = (
+                snapshot.version.topology_id,
+                snapshot.version.topology_version,
+                snapshot.snapshot_fingerprint,
             )
-        topology_requests_charged = 1
-        topology_source_kind = (
-            "canonical" if type(provider) is CanonicalTopologyProvider else "neo4j"
-        )
-        try:
-            fetched = await asyncio.wait_for(
-                provider.get_snapshot(
-                    expected_version=expected_topology.topology_version
-                ),
-                timeout=effective_timeout,
+            expected_topo_pin = (
+                expected_topology.topology_id,
+                expected_topology.topology_version,
+                expected_topology.snapshot_fingerprint,
             )
-        except (TopologyVersionMismatchError, TopologyContractError) as exc:
-            raise RCAContextAssemblyError(
-                "Topology provider version or contract mismatch",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.TOPOLOGY_MISMATCH,
-                    recoverable=False,
-                ),
-            ) from exc
-        except TopologyQueryLimitError as exc:
-            raise RCAContextLimitError(
-                "Topology provider exceeded graph size limit",
-                failure=RCAFailure(
-                    stage="CONTEXT",
-                    code=FailureCode.LIMIT_EXCEEDED,
-                    recoverable=False,
-                ),
-            ) from exc
-        except (asyncio.TimeoutError, TopologyProviderError) as exc:
-            raise RCAContextAssemblyError(
-                "Topology provider fetch failed or timed out",
-                failure=RCAFailure(
-                    stage="CONTEXT",
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=True,
-                ),
-            ) from exc
-        except Exception as exc:
-            raise RCAContextAssemblyError(
-                "Unexpected topology provider failure",
-                failure=RCAFailure(
-                    stage="CONTEXT",
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=True,
-                ),
-            ) from exc
-        try:
-            if type(fetched) is not TopologySnapshot:
-                raise ValueError("Topology provider returned non-TopologySnapshot")
-            snapshot = _fresh(fetched, TopologySnapshot)
-        except Exception as exc:
-            raise RCAContextAssemblyError(
-                "Topology provider returned invalid TopologySnapshot",
-                failure=RCAFailure(
-                    stage="INPUT",
-                    code=FailureCode.TOPOLOGY_MISMATCH,
-                    recoverable=False,
-                ),
-            ) from exc
+            if actual_topo_pin != expected_topo_pin:
+                failure_hint = (
+                    "TENANT_OR_VERSION_MISMATCH"
+                    if actual_topo_pin[:2] != expected_topo_pin[:2]
+                    else "STALE_GRAPH",
+                    None,
+                    False,
+                )
+                raise RCAContextAssemblyError(
+                    "Topology snapshot does not match caller-owned expected_topology pin",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.TOPOLOGY_MISMATCH,
+                        recoverable=False,
+                    ),
+                )
 
-    # 4. Reconcile snapshot identity and fingerprint against independent expected_topology pin
-    actual_topo_pin = (
-        snapshot.version.topology_id,
-        snapshot.version.topology_version,
-        snapshot.snapshot_fingerprint,
-    )
-    expected_topo_pin = (
-        expected_topology.topology_id,
-        expected_topology.topology_version,
-        expected_topology.snapshot_fingerprint,
-    )
-    if actual_topo_pin != expected_topo_pin:
-        raise RCAContextAssemblyError(
-            "Topology snapshot does not match caller-owned expected_topology pin",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.TOPOLOGY_MISMATCH,
-                recoverable=False,
-            ),
-        )
+            # 5. Authenticate raw Phase 4 handoff via frozen validate_rca_input -> validate_phase5_handoff
+            try:
+                rca_input = observe_validate_rca_input(
+                    raw_handoff=request.raw_handoff,
+                    expected_tenant_id=request.expected_tenant_id,
+                    expected_environment=expected_env,
+                    expected_incident_id=request.expected_incident_id,
+                    expected_revision=request.expected_revision,
+                    expected_revision_fingerprint=expected_rev_fp,
+                    expected_handoff_fingerprint=expected_handoff_fp,
+                    snapshot=snapshot,
+                    expected_topology=expected_topology,
+                    expected_blast_policy=expected_blast_policy,
+                    execution=execution,
+                    observer=obs,
+                    operation="input.validate_handoff",
+                    route="INPUT_VALIDATE_HANDOFF",
+                    parent_operation_id=admission_span.operation_id
+                    if admission_span is not None
+                    else None,
+                    provenance=obs_prov,
+                )
+            except RCALimitError as exc:
+                raise RCAContextLimitError(
+                    "RCA handoff exceeded 8 MiB ceiling",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.LIMIT_EXCEEDED,
+                        recoverable=False,
+                    ),
+                ) from exc
+            except Exception as exc:
+                code = (
+                    FailureCode.TOPOLOGY_MISMATCH
+                    if _has_cause(exc, BlastRadiusTopologyMismatchError)
+                    else FailureCode.INVALID_HANDOFF
+                )
+                if code == FailureCode.TOPOLOGY_MISMATCH:
+                    failure_hint = ("TENANT_OR_VERSION_MISMATCH", None, False)
+                raise RCAContextAssemblyError(
+                    "Phase 4 handoff failed trusted pin or graph-semantic validation",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=code,
+                        recoverable=False,
+                    ),
+                ) from exc
 
-    # 5. Authenticate raw Phase 4 handoff via frozen validate_rca_input -> validate_phase5_handoff
-    try:
-        rca_input = validate_rca_input(
-            raw_handoff=request.raw_handoff,
-            expected_tenant_id=request.expected_tenant_id,
-            expected_environment=expected_env,
-            expected_incident_id=request.expected_incident_id,
-            expected_revision=request.expected_revision,
-            expected_revision_fingerprint=expected_rev_fp,
-            expected_handoff_fingerprint=expected_handoff_fp,
-            snapshot=snapshot,
-            expected_topology=expected_topology,
-            expected_blast_policy=expected_blast_policy,
-            execution=execution,
-        )
-    except RCALimitError as exc:
-        raise RCAContextLimitError(
-            "RCA handoff exceeded 8 MiB ceiling",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.LIMIT_EXCEEDED,
-                recoverable=False,
-            ),
-        ) from exc
-    except Exception as exc:
-        code = (
-            FailureCode.TOPOLOGY_MISMATCH
-            if _has_cause(exc, BlastRadiusTopologyMismatchError)
-            else FailureCode.INVALID_HANDOFF
-        )
-        raise RCAContextAssemblyError(
-            "Phase 4 handoff failed trusted pin or graph-semantic validation",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=code,
-                recoverable=False,
-            ),
-        ) from exc
+            if admission_span is not None:
+                obs_prov = provenance_from_validated_input(rca_input, base=obs_prov)
+                admission_span.bind(obs_prov)
 
-    source = rca_input.source
+            source = rca_input.source
 
-    # 6. Validate deterministic observation_cutoff and build inclusive UTC evidence window
-    if observation_cutoff is not None and observation_cutoff < source.last_seen_at:
-        raise RCAContextAssemblyError(
-            "observation_cutoff cannot precede incident last_seen_at",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.INVALID_HANDOFF,
-                recoverable=False,
-            ),
-        )
-    window_start = source.started_at - timedelta(
-        seconds=validated_policy.window.lookback_seconds
-    )
-    policy_window_end = source.last_seen_at + timedelta(
-        seconds=validated_policy.window.lookahead_seconds
-    )
-    if observation_cutoff is not None and observation_cutoff < policy_window_end:
-        effective_window_end = observation_cutoff
-        cutoff_clamped = True
-    else:
-        effective_window_end = policy_window_end
-        cutoff_clamped = False
-    evidence_window = EffectiveEvidenceWindow(
-        window_start=window_start,
-        policy_window_end=policy_window_end,
-        effective_window_end=effective_window_end,
-        observation_cutoff=observation_cutoff,
-        cutoff_clamped=cutoff_clamped,
-        active_interval_start=source.started_at,
-        active_interval_end=min(source.last_seen_at, effective_window_end),
-    )
+            # 6. Validate deterministic observation_cutoff and build inclusive UTC evidence window
+            if (
+                observation_cutoff is not None
+                and observation_cutoff < source.last_seen_at
+            ):
+                raise RCAContextAssemblyError(
+                    "observation_cutoff cannot precede incident last_seen_at",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.INVALID_HANDOFF,
+                        recoverable=False,
+                    ),
+                )
+            window_start = source.started_at - timedelta(
+                seconds=validated_policy.window.lookback_seconds
+            )
+            policy_window_end = source.last_seen_at + timedelta(
+                seconds=validated_policy.window.lookahead_seconds
+            )
+            if (
+                observation_cutoff is not None
+                and observation_cutoff < policy_window_end
+            ):
+                effective_window_end = observation_cutoff
+                cutoff_clamped = True
+            else:
+                effective_window_end = policy_window_end
+                cutoff_clamped = False
+            evidence_window = EffectiveEvidenceWindow(
+                window_start=window_start,
+                policy_window_end=policy_window_end,
+                effective_window_end=effective_window_end,
+                observation_cutoff=observation_cutoff,
+                cutoff_clamped=cutoff_clamped,
+                active_interval_start=source.started_at,
+                active_interval_end=min(source.last_seen_at, effective_window_end),
+            )
 
-    # 7. Deterministic topology freshness against source.last_seen_at (zero datetime.now())
-    future_skew = source.topology.captured_at - source.last_seen_at
-    if future_skew > timedelta(
-        seconds=validated_policy.freshness.max_future_clock_skew_seconds
-    ):
-        raise RCAContextAssemblyError(
-            "Topology snapshot captured_at exceeds max_future_clock_skew_seconds",
-            failure=RCAFailure(
-                stage="INPUT",
-                code=FailureCode.TOPOLOGY_MISMATCH,
-                recoverable=False,
-            ),
-        )
-    topology_age = source.last_seen_at - source.topology.captured_at
-    topology_stale = topology_age > timedelta(
-        seconds=validated_policy.freshness.max_topology_age_seconds
-    )
+            # 7. Deterministic topology freshness against source.last_seen_at (zero datetime.now())
+            future_skew = source.topology.captured_at - source.last_seen_at
+            if future_skew > timedelta(
+                seconds=validated_policy.freshness.max_future_clock_skew_seconds
+            ):
+                failure_hint = ("STALE_GRAPH", None, False)
+                raise RCAContextAssemblyError(
+                    "Topology snapshot captured_at exceeds max_future_clock_skew_seconds",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.TOPOLOGY_MISMATCH,
+                        recoverable=False,
+                    ),
+                )
+            topology_age = source.last_seen_at - source.topology.captured_at
+            topology_stale = topology_age > timedelta(
+                seconds=validated_policy.freshness.max_topology_age_seconds
+            )
+            if admission_span is not None and topology_stale:
+                admission_span.set_fields(business_reason="TOPOLOGY_STALE")
 
-    # 8. Strict 1:1 service_name <-> service_id bijection from authenticated snapshot
-    mappings, by_id, _ = _build_service_bijection(snapshot)
-    member_service_names = tuple(
-        sorted(by_id[sid].service_name for sid in source.member_service_ids)
-    )
+            # 8. Strict 1:1 service_name <-> service_id bijection from authenticated snapshot
+            mappings, by_id, _ = _build_service_bijection(snapshot)
+            member_service_names = tuple(
+                sorted(by_id[sid].service_name for sid in source.member_service_ids)
+            )
 
-    # 9. Dedicated bounded DOWNSTREAM BFS skipping EXTERNAL (cap MAX_ELIGIBLE_QUERY_SERVICES=512)
-    eligible_ids, eligible_names, eligible_truncated = (
-        _compute_eligible_services_downstream(
-            snapshot=snapshot,
-            member_service_ids=source.member_service_ids,
-            by_id=by_id,
-            max_hops=validated_policy.traversal.max_hops,
-            max_services=MAX_ELIGIBLE_QUERY_SERVICES,
-        )
-    )
+            # 9. Dedicated bounded DOWNSTREAM BFS skipping EXTERNAL (cap MAX_ELIGIBLE_QUERY_SERVICES=512)
+            eligible_ids, eligible_names, eligible_truncated = (
+                _compute_eligible_services_downstream(
+                    snapshot=snapshot,
+                    member_service_ids=source.member_service_ids,
+                    by_id=by_id,
+                    max_hops=validated_policy.traversal.max_hops,
+                    max_services=MAX_ELIGIBLE_QUERY_SERVICES,
+                )
+            )
 
-    # 10. Assemble pure semantic AdmittedGraphContext + canonical fingerprint
-    topo_truncated = source.topology_truncated or eligible_truncated
-    if topology_stale:
-        topology_coverage = ProviderCoverage(
-            provider=RCAProviderId.TOPOLOGY.value,
-            available=False,
-            reason=MissingReason.UNAVAILABLE,
-            truncated=topo_truncated,
-        )
-        staleness_reason: Literal["TOPOLOGY_STALE"] | None = "TOPOLOGY_STALE"
-    else:
-        topology_coverage = ProviderCoverage(
-            provider=RCAProviderId.TOPOLOGY.value,
-            available=True,
-            reason=None,
-            truncated=topo_truncated,
-        )
-        staleness_reason = None
+            # 10. Assemble pure semantic AdmittedGraphContext + canonical fingerprint
+            topo_truncated = source.topology_truncated or eligible_truncated
+            if topology_stale:
+                topology_coverage = ProviderCoverage(
+                    provider=RCAProviderId.TOPOLOGY.value,
+                    available=False,
+                    reason=MissingReason.UNAVAILABLE,
+                    truncated=topo_truncated,
+                )
+                staleness_reason: Literal["TOPOLOGY_STALE"] | None = "TOPOLOGY_STALE"
+            else:
+                topology_coverage = ProviderCoverage(
+                    provider=RCAProviderId.TOPOLOGY.value,
+                    available=True,
+                    reason=None,
+                    truncated=topo_truncated,
+                )
+                staleness_reason = None
 
-    placeholder_fp = "0" * 64
-    provisional = AdmittedGraphContext.model_construct(
-        schema_version=SUPPORTED_ADMISSION_SCHEMA_VERSION,
-        rca_input=rca_input,
-        policy=validated_policy,
-        policy_fingerprint=policy_fp,
-        topology_snapshot=snapshot,
-        topology_coverage=topology_coverage,
-        topology_staleness_reason=staleness_reason,
-        service_name_to_id=mappings,
-        member_service_names=member_service_names,
-        eligible_service_ids=eligible_ids,
-        eligible_service_names=eligible_names,
-        eligible_services_truncated=eligible_truncated,
-        evidence_window=evidence_window,
-        admitted_context_fingerprint=placeholder_fp,
-    )
-    admitted_fp = compute_admitted_context_fingerprint(provisional)
-    admitted = AdmittedGraphContext(
-        rca_input=rca_input,
-        policy=validated_policy,
-        policy_fingerprint=policy_fp,
-        topology_snapshot=snapshot,
-        topology_coverage=topology_coverage,
-        topology_staleness_reason=staleness_reason,
-        service_name_to_id=mappings,
-        member_service_names=member_service_names,
-        eligible_service_ids=eligible_ids,
-        eligible_service_names=eligible_names,
-        eligible_services_truncated=eligible_truncated,
-        evidence_window=evidence_window,
-        admitted_context_fingerprint=admitted_fp,
-    )
-    # Enforce 2 MiB ceiling on admitted graph context bytes
-    serialize_admitted_graph_context(admitted)
+            placeholder_fp = "0" * 64
+            provisional = AdmittedGraphContext.model_construct(
+                schema_version=SUPPORTED_ADMISSION_SCHEMA_VERSION,
+                rca_input=rca_input,
+                policy=validated_policy,
+                policy_fingerprint=policy_fp,
+                topology_snapshot=snapshot,
+                topology_coverage=topology_coverage,
+                topology_staleness_reason=staleness_reason,
+                service_name_to_id=mappings,
+                member_service_names=member_service_names,
+                eligible_service_ids=eligible_ids,
+                eligible_service_names=eligible_names,
+                eligible_services_truncated=eligible_truncated,
+                evidence_window=evidence_window,
+                admitted_context_fingerprint=placeholder_fp,
+            )
+            admitted_fp = compute_admitted_context_fingerprint(provisional)
+            admitted = AdmittedGraphContext(
+                rca_input=rca_input,
+                policy=validated_policy,
+                policy_fingerprint=policy_fp,
+                topology_snapshot=snapshot,
+                topology_coverage=topology_coverage,
+                topology_staleness_reason=staleness_reason,
+                service_name_to_id=mappings,
+                member_service_names=member_service_names,
+                eligible_service_ids=eligible_ids,
+                eligible_service_names=eligible_names,
+                eligible_services_truncated=eligible_truncated,
+                evidence_window=evidence_window,
+                admitted_context_fingerprint=admitted_fp,
+            )
+            # Enforce 2 MiB ceiling on admitted graph context bytes
+            serialize_admitted_graph_context(admitted)
 
-    elapsed_ns = max(0, time.monotonic_ns() - start_ns)
-    return RCAGraphAdmissionOutcome(
-        admitted=admitted,
-        topology_source_kind=topology_source_kind,
-        topology_requests_charged=topology_requests_charged,
-        elapsed_admission_ns=elapsed_ns,
-    )
+            elapsed_ns = max(0, time.monotonic_ns() - start_ns)
+            return RCAGraphAdmissionOutcome(
+                admitted=admitted,
+                topology_source_kind=topology_source_kind,
+                topology_requests_charged=topology_requests_charged,
+                elapsed_admission_ns=elapsed_ns,
+            )
+        except BaseException as exc:
+            if admission_span is not None and not isinstance(
+                exc, asyncio.CancelledError
+            ):
+                if failure_hint is not None:
+                    admission_span.classify_failure(
+                        failure_code=failure_hint[0],
+                        status=failure_hint[1],
+                        recoverable=failure_hint[2],
+                    )
+                elif isinstance(exc, (RCAContextAssemblyError, RCAContextLimitError)):
+                    obs_code = (
+                        "INVALID_HANDOFF"
+                        if exc.failure.stage == "INPUT"
+                        and exc.failure.code != FailureCode.TOPOLOGY_MISMATCH
+                        else "STALE_GRAPH"
+                        if exc.failure.code == FailureCode.TOPOLOGY_MISMATCH
+                        else "CONTEXT_FAILURE"
+                    )
+                    admission_span.classify_failure(
+                        failure_code=obs_code,
+                        recoverable=exc.failure.recoverable,
+                    )
+            raise
 
 
 class RCAContextAssemblyRequest(RCAContextAdmissionRequest):
@@ -1716,6 +1885,9 @@ async def assemble_rca_context(
     remaining_query_budget_seconds: float | None = None,
     remaining_run_deadline_seconds: float | None = None,
     clock_ns: Callable[[], int] = time.monotonic_ns,
+    observer: RCAObserver | None = None,
+    parent_operation_id: str | None = None,
+    observation_provenance: RCAObservationProvenance | None = None,
 ) -> RCAContextAssemblyResult:
     """Assemble once, sequentially, with a single shared budget and no durable writes.
 
@@ -1732,275 +1904,432 @@ async def assemble_rca_context(
         ScopedMetricReadResult,
         ScopedEvidenceReadResult,
     )
-
-    try:
-        if (
-            type(request) is not RCAContextAssemblyRequest
-            or type(providers) is not RCAContextProviders
-        ):
-            raise ValueError(
-                "Exact assembly request and caller-owned providers required"
-            )
-        if type(request.raw_handoff) is not bytes:  # noqa: E721
-            raise ValueError("Original handoff bytes are required before revalidation")
-        if len(request.raw_handoff) > MAX_INPUT_BYTES:
-            raise RCAContextLimitError(
-                "RCA inbound handoff exceeds 8 MiB ceiling",
-                failure=RCAFailure(
-                    stage="INPUT", code=FailureCode.LIMIT_EXCEEDED, recoverable=False
-                ),
-            )
-        if type(providers.topology) is not PinnedTopologySource:
-            raise ValueError("Pinned topology source required")
-        for handle, cls in (
-            (providers.metrics, ScopedMetricReader),
-            (providers.logs, ScopedEvidenceReader),
-            (providers.changes, ScopedEvidenceReader),
-        ):
-            if handle is not None and not isinstance(handle, cls):
-                raise ValueError("Invalid reader handle")
-        if not callable(clock_ns):
-            raise ValueError("Monotonic clock required")
-        start = clock_ns()
-        request = _fresh(request, RCAContextAssemblyRequest)
-        policy = validate_rca_policy_before_dispatch(
-            request.policy, expected_fingerprint=request.execution.policy_fingerprint
-        )
-        if policy.policy_version != request.execution.policy_version:
-            raise ValueError("Policy version mismatch")
-    except RCAContextLimitError:
-        raise
-    except RCALimitError as exc:
-        raise RCAContextLimitError(
-            "RCA policy exceeds byte ceiling",
-            failure=RCAFailure(
-                stage="INPUT", code=FailureCode.LIMIT_EXCEEDED, recoverable=False
-            ),
-        ) from exc
-    except (ValueError, TypeError) as exc:
-        raise RCAContextAssemblyError(
-            "Invalid assembly admission",
-            failure=RCAFailure(
-                stage="INPUT", code=FailureCode.INVALID_HANDOFF, recoverable=False
-            ),
-        ) from exc
-    query = _validate_budget_seconds(
-        remaining_query_budget_seconds, name="remaining_query_budget_seconds"
-    )
-    run = _validate_budget_seconds(
-        remaining_run_deadline_seconds, name="remaining_run_deadline_seconds"
-    )
-    run_deadline_ns = start + int(
-        min(
-            policy.query_budget.run_deadline_seconds,
-            run if run is not None else policy.query_budget.run_deadline_seconds,
-        )
-        * 1_000_000_000
+    from app.rca.observability import (
+        active_observer,
+        default_unauthenticated_provenance,
+        provenance_from_validated_input,
+        safe_merge_provenance,
     )
 
-    def elapsed_before_deadline() -> int:
-        now = clock_ns()
-        if now >= run_deadline_ns:
-            raise RCAContextAssemblyError(
-                "RCA context assembly run deadline expired",
-                failure=RCAFailure(
-                    stage="CONTEXT", code=FailureCode.CONTEXT_FAILURE, recoverable=True
-                ),
-            )
-        return max(0, now - start)
+    obs = active_observer(observer)
+    obs_prov = (
+        observation_provenance
+        if obs is not None and observation_provenance is not None
+        else default_unauthenticated_provenance()
+        if obs is not None
+        else None
+    )
+    assembly_cm: AbstractContextManager[Any] = (
+        obs.operation(
+            "context.assembly",
+            route="CONTEXT_ASSEMBLY_LIVE",
+            provenance=obs_prov,
+            parent_operation_id=parent_operation_id,
+        )
+        if obs is not None and obs_prov is not None
+        else nullcontext(None)
+    )
+    failure_hint: tuple[str, str | None, bool | None] | None = None
 
-    spent = max(0, clock_ns() - start) / 1_000_000_000
-    budget = ProviderRequestBudget(
-        policy,
-        remaining_query_budget_seconds=max(
-            0.0,
-            min(
-                policy.query_budget.total_query_budget_seconds,
-                query
-                if query is not None
-                else policy.query_budget.total_query_budget_seconds,
-            )
-            - spent,
-        ),
-        remaining_run_deadline_seconds=max(
-            0.0,
-            min(
-                policy.query_budget.run_deadline_seconds,
-                run if run is not None else policy.query_budget.run_deadline_seconds,
-            )
-            - spent,
-        ),
-        clock_ns=clock_ns,
-    )
-    if providers.topology.provider is not None:
-        status, _ = budget.reserve_request(RCAProviderId.TOPOLOGY)
-        if status != "RESERVED":
-            raise RCAContextAssemblyError(
-                "Topology request budget unavailable",
-                failure=RCAFailure(
-                    stage="CONTEXT",
-                    code=FailureCode.CONTEXT_FAILURE,
-                    recoverable=status == "DEADLINE_EXPIRED",
-                ),
-            )
-    admission = await admit_rca_handoff_and_graph(
-        request=RCAContextAdmissionRequest(
-            **{k: getattr(request, k) for k in RCAContextAdmissionRequest.model_fields}
-        ),
-        topology_source=providers.topology,
-        remaining_query_budget_seconds=max(0.0, budget.remaining_query_seconds()),
-        remaining_run_deadline_seconds=max(0.0, budget.remaining_run_seconds()),
-    )
-    admitted = admission.admitted
-    coverage = [admitted.topology_coverage]
-    diagnostics = [
-        RCAProviderDiagnostic(
-            provider=RCAProviderId.TOPOLOGY,
-            enabled=True,
-            requests_charged=admission.topology_requests_charged,
-            requests_dispatched=admission.topology_requests_charged,
-            watermark_at=admitted.rca_input.source.topology.captured_at,
-            watermark_status="FRESH"
-            if admitted.topology_coverage.available
-            else "STALE",
-            staleness_reason=admitted.topology_staleness_reason,
-        )
-    ]
-    evidence: list[EvidenceItem] = []
-    watermarks = dict(request.provider_watermarks)
-    registry = {p.provider: p for p in policy.providers}
-    result: ScopedMetricReadResult | ScopedEvidenceReadResult
-    for provider, reader in (
-        (RCAProviderId.VICTORIAMETRICS, providers.metrics),
-        (RCAProviderId.OPENSEARCH_LOGS, providers.logs),
-        (RCAProviderId.OPENSEARCH_CHANGES, providers.changes),
-    ):
-        if not registry[provider].enabled:
-            diagnostics.append(RCAProviderDiagnostic(provider=provider, enabled=False))
-            continue
-        if reader is None:
-            coverage.append(
-                ProviderCoverage(
-                    provider=provider.value,
-                    available=False,
-                    reason=MissingReason.UNAVAILABLE,
-                    truncated=False,
-                )
-            )
-            diagnostics.append(RCAProviderDiagnostic(provider=provider, enabled=True))
-            continue
-        wm = (
-            ProviderWatermarkInput(provider=provider, watermark_at=watermarks[provider])
-            if provider in watermarks
-            else None
-        )
-        if provider == RCAProviderId.VICTORIAMETRICS:
-            assert isinstance(reader, ScopedMetricReader)
-            read_request = ScopedMetricReadRequest.from_admitted_context(
-                admitted, watermark_input=wm
-            )
-            result = _fresh(
-                await reader.read_metrics(read_request, budget=budget),
-                ScopedMetricReadResult,
-            )
-            provider_coverage = result.coverage
+    with assembly_cm as assembly_span:
+        try:
             try:
-                items = (
-                    normalize_projected_metrics(result.samples, admitted=admitted)
-                    if provider_coverage.available
-                    else ()
-                )
-            except RCAContractError:
-                result = result.model_copy(
-                    update={
-                        "samples": (),
-                        "coverage": ProviderCoverage(
-                            provider=provider.value,
-                            available=False,
-                            reason=MissingReason.PROVIDER_FAILURE,
-                            truncated=False,
-                        ),
-                        "failure": RCAFailure(
-                            stage="CONTEXT",
-                            code=FailureCode.CONTEXT_FAILURE,
+                if (
+                    type(request) is not RCAContextAssemblyRequest
+                    or type(providers) is not RCAContextProviders
+                ):
+                    raise ValueError(
+                        "Exact assembly request and caller-owned providers required"
+                    )
+                if type(request.raw_handoff) is not bytes:  # noqa: E721
+                    raise ValueError(
+                        "Original handoff bytes are required before revalidation"
+                    )
+                if len(request.raw_handoff) > MAX_INPUT_BYTES:
+                    raise RCAContextLimitError(
+                        "RCA inbound handoff exceeds 8 MiB ceiling",
+                        failure=RCAFailure(
+                            stage="INPUT",
+                            code=FailureCode.LIMIT_EXCEEDED,
                             recoverable=False,
                         ),
-                        "accounting": result.accounting.model_copy(
-                            update={"unique_samples_retained": 0}
+                    )
+                if type(providers.topology) is not PinnedTopologySource:
+                    raise ValueError("Pinned topology source required")
+                for handle, cls in (
+                    (providers.metrics, ScopedMetricReader),
+                    (providers.logs, ScopedEvidenceReader),
+                    (providers.changes, ScopedEvidenceReader),
+                ):
+                    if handle is not None and not isinstance(handle, cls):
+                        raise ValueError("Invalid reader handle")
+                if not callable(clock_ns):
+                    raise ValueError("Monotonic clock required")
+                start = clock_ns()
+                request = _fresh(request, RCAContextAssemblyRequest)
+                policy = validate_rca_policy_before_dispatch(
+                    request.policy,
+                    expected_fingerprint=request.execution.policy_fingerprint,
+                )
+                if policy.policy_version != request.execution.policy_version:
+                    failure_hint = ("TENANT_OR_VERSION_MISMATCH", None, False)
+                    raise ValueError("Policy version mismatch")
+            except RCAContextLimitError:
+                raise
+            except RCALimitError as exc:
+                raise RCAContextLimitError(
+                    "RCA policy exceeds byte ceiling",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.LIMIT_EXCEEDED,
+                        recoverable=False,
+                    ),
+                ) from exc
+            except (ValueError, TypeError) as exc:
+                raise RCAContextAssemblyError(
+                    "Invalid assembly admission",
+                    failure=RCAFailure(
+                        stage="INPUT",
+                        code=FailureCode.INVALID_HANDOFF,
+                        recoverable=False,
+                    ),
+                ) from exc
+
+            if assembly_span is not None:
+                obs_prov = safe_merge_provenance(
+                    obs_prov,
+                    config_version=policy.policy_version,
+                    config_fingerprint=request.execution.policy_fingerprint,
+                    code_revision=request.execution.code_revision,
+                    executed_source_bundle_sha256=request.execution.executed_source_bundle_sha256,
+                )
+                assembly_span.bind(obs_prov)
+
+            query = _validate_budget_seconds(
+                remaining_query_budget_seconds, name="remaining_query_budget_seconds"
+            )
+            run = _validate_budget_seconds(
+                remaining_run_deadline_seconds, name="remaining_run_deadline_seconds"
+            )
+            run_deadline_ns = start + int(
+                min(
+                    policy.query_budget.run_deadline_seconds,
+                    run
+                    if run is not None
+                    else policy.query_budget.run_deadline_seconds,
+                )
+                * 1_000_000_000
+            )
+
+            def elapsed_before_deadline() -> int:
+                now = clock_ns()
+                if now >= run_deadline_ns:
+                    raise RCAContextAssemblyError(
+                        "RCA context assembly run deadline expired",
+                        failure=RCAFailure(
+                            stage="CONTEXT",
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=True,
                         ),
+                    )
+                return max(0, now - start)
+
+            spent = max(0, clock_ns() - start) / 1_000_000_000
+            budget = ProviderRequestBudget(
+                policy,
+                remaining_query_budget_seconds=max(
+                    0.0,
+                    min(
+                        policy.query_budget.total_query_budget_seconds,
+                        query
+                        if query is not None
+                        else policy.query_budget.total_query_budget_seconds,
+                    )
+                    - spent,
+                ),
+                remaining_run_deadline_seconds=max(
+                    0.0,
+                    min(
+                        policy.query_budget.run_deadline_seconds,
+                        run
+                        if run is not None
+                        else policy.query_budget.run_deadline_seconds,
+                    )
+                    - spent,
+                ),
+                clock_ns=clock_ns,
+            )
+            if providers.topology.provider is not None:
+                status, _ = budget.reserve_request(RCAProviderId.TOPOLOGY)
+                if status != "RESERVED":
+                    if status == "DEADLINE_EXPIRED":
+                        failure_hint = ("QUERY_TIMEOUT", "TIMEOUT", True)
+                    raise RCAContextAssemblyError(
+                        "Topology request budget unavailable",
+                        failure=RCAFailure(
+                            stage="CONTEXT",
+                            code=FailureCode.CONTEXT_FAILURE,
+                            recoverable=status == "DEADLINE_EXPIRED",
+                        ),
+                    )
+            admission = await admit_rca_handoff_and_graph(
+                request=RCAContextAdmissionRequest(
+                    **{
+                        k: getattr(request, k)
+                        for k in RCAContextAdmissionRequest.model_fields
+                    }
+                ),
+                topology_source=providers.topology,
+                remaining_query_budget_seconds=max(
+                    0.0, budget.remaining_query_seconds()
+                ),
+                remaining_run_deadline_seconds=max(0.0, budget.remaining_run_seconds()),
+                observer=obs,
+                parent_operation_id=assembly_span.operation_id
+                if assembly_span is not None
+                else None,
+                observation_provenance=obs_prov,
+            )
+            admitted = admission.admitted
+            if assembly_span is not None:
+                obs_prov = provenance_from_validated_input(
+                    admitted.rca_input, base=obs_prov
+                )
+                assembly_span.bind(obs_prov)
+            coverage = [admitted.topology_coverage]
+            diagnostics = [
+                RCAProviderDiagnostic(
+                    provider=RCAProviderId.TOPOLOGY,
+                    enabled=True,
+                    requests_charged=admission.topology_requests_charged,
+                    requests_dispatched=admission.topology_requests_charged,
+                    watermark_at=admitted.rca_input.source.topology.captured_at,
+                    watermark_status="FRESH"
+                    if admitted.topology_coverage.available
+                    else "STALE",
+                    staleness_reason=admitted.topology_staleness_reason,
+                )
+            ]
+            evidence: list[EvidenceItem] = []
+            watermarks = dict(request.provider_watermarks)
+            registry = {p.provider: p for p in policy.providers}
+            result: ScopedMetricReadResult | ScopedEvidenceReadResult
+            for provider, reader in (
+                (RCAProviderId.VICTORIAMETRICS, providers.metrics),
+                (RCAProviderId.OPENSEARCH_LOGS, providers.logs),
+                (RCAProviderId.OPENSEARCH_CHANGES, providers.changes),
+            ):
+                if not registry[provider].enabled:
+                    diagnostics.append(
+                        RCAProviderDiagnostic(provider=provider, enabled=False)
+                    )
+                    continue
+                if reader is None:
+                    coverage.append(
+                        ProviderCoverage(
+                            provider=provider.value,
+                            available=False,
+                            reason=MissingReason.UNAVAILABLE,
+                            truncated=False,
+                        )
+                    )
+                    diagnostics.append(
+                        RCAProviderDiagnostic(provider=provider, enabled=True)
+                    )
+                    continue
+                wm = (
+                    ProviderWatermarkInput(
+                        provider=provider, watermark_at=watermarks[provider]
+                    )
+                    if provider in watermarks
+                    else None
+                )
+                if provider == RCAProviderId.VICTORIAMETRICS:
+                    assert isinstance(reader, ScopedMetricReader)
+                    read_request = ScopedMetricReadRequest.from_admitted_context(
+                        admitted, watermark_input=wm
+                    )
+                    if obs is not None:
+                        raw_metric_result = await reader.read_metrics(
+                            read_request,
+                            budget=budget,
+                            observer=obs,
+                            parent_operation_id=assembly_span.operation_id
+                            if assembly_span is not None
+                            else None,
+                            observation_provenance=obs_prov,
+                        )
+                    else:
+                        raw_metric_result = await reader.read_metrics(
+                            read_request, budget=budget
+                        )
+                    result = _fresh(raw_metric_result, ScopedMetricReadResult)
+                    provider_coverage = result.coverage
+                    try:
+                        items = (
+                            normalize_projected_metrics(
+                                result.samples, admitted=admitted
+                            )
+                            if provider_coverage.available
+                            else ()
+                        )
+                    except RCAContractError:
+                        result = result.model_copy(
+                            update={
+                                "samples": (),
+                                "coverage": ProviderCoverage(
+                                    provider=provider.value,
+                                    available=False,
+                                    reason=MissingReason.PROVIDER_FAILURE,
+                                    truncated=False,
+                                ),
+                                "failure": RCAFailure(
+                                    stage="CONTEXT",
+                                    code=FailureCode.CONTEXT_FAILURE,
+                                    recoverable=False,
+                                ),
+                                "accounting": result.accounting.model_copy(
+                                    update={"unique_samples_retained": 0}
+                                ),
+                            }
+                        )
+                        result = _fresh(result, ScopedMetricReadResult)
+                        provider_coverage = result.coverage
+                        items = ()
+                else:
+                    assert isinstance(reader, ScopedEvidenceReader)
+                    assert provider in (
+                        RCAProviderId.OPENSEARCH_LOGS,
+                        RCAProviderId.OPENSEARCH_CHANGES,
+                    )
+                    evidence_request = ScopedEvidenceReadRequest.from_admitted_context(
+                        admitted, provider=provider, watermark_input=wm
+                    )
+                    if obs is not None:
+                        raw_evidence_result = await reader.read_evidence(
+                            evidence_request,
+                            budget=budget,
+                            observer=obs,
+                            parent_operation_id=assembly_span.operation_id
+                            if assembly_span is not None
+                            else None,
+                            observation_provenance=obs_prov,
+                        )
+                    else:
+                        raw_evidence_result = await reader.read_evidence(
+                            evidence_request, budget=budget
+                        )
+                    evidence_result = _fresh(
+                        raw_evidence_result, ScopedEvidenceReadResult
+                    )
+                    assert evidence_result.coverage is not None
+                    provider_coverage = evidence_result.coverage
+                    items = evidence_result.evidence
+                    result = evidence_result
+                coverage.append(provider_coverage)
+                evidence.extend(items)
+                a = result.accounting
+                diagnostics.append(
+                    RCAProviderDiagnostic(
+                        provider=provider,
+                        enabled=True,
+                        requests_charged=a.requests_charged,
+                        requests_dispatched=a.requests_dispatched,
+                        raw_rows=a.raw_samples_parsed,
+                        retained_rows=a.unique_samples_retained
+                        if provider_coverage.available
+                        else 0,
+                        response_bytes=a.total_bytes_read,
+                        watermark_at=result.watermark_at,
+                        watermark_status=result.watermark_status,
+                        staleness_reason=result.staleness_reason,
+                        failure=result.failure,
+                    )
+                )
+            context = _freeze_rca_context(admitted, tuple(evidence), tuple(coverage))
+            kept = {e.evidence_id for e in context.evidence}
+            diagnostics = [
+                d.model_copy(
+                    update={
+                        "dropped_evidence_items": len(
+                            {
+                                e.evidence_id
+                                for e in evidence
+                                if e.provider == d.provider.value
+                                and e.evidence_id not in kept
+                            }
+                        )
                     }
                 )
-                result = _fresh(result, ScopedMetricReadResult)
-                provider_coverage = result.coverage
-                items = ()
-        else:
-            assert isinstance(reader, ScopedEvidenceReader)
-            assert provider in (
-                RCAProviderId.OPENSEARCH_LOGS,
-                RCAProviderId.OPENSEARCH_CHANGES,
+                for d in diagnostics
+            ]
+            diagnostics.sort(key=lambda d: d.provider.value)
+            assembled = RCAContextAssemblyResult(
+                admitted=admitted,
+                topology_source_kind=admission.topology_source_kind,
+                context=context,
+                diagnostics=tuple(diagnostics),
+                failures=tuple(d.failure for d in diagnostics if d.failure is not None),
+                total_requests_charged=budget.total_charged,
+                total_response_bytes=sum(d.response_bytes for d in diagnostics),
+                elapsed_assembly_ns=elapsed_before_deadline(),
             )
-            evidence_request = ScopedEvidenceReadRequest.from_admitted_context(
-                admitted, provider=provider, watermark_input=wm
+            # Include the result's own validation/fingerprint work in the same deadline.
+            final_assembled = assembled.model_copy(
+                update={"elapsed_assembly_ns": elapsed_before_deadline()}
             )
-            evidence_result = _fresh(
-                await reader.read_evidence(evidence_request, budget=budget),
-                ScopedEvidenceReadResult,
-            )
-            assert evidence_result.coverage is not None
-            provider_coverage = evidence_result.coverage
-            items = evidence_result.evidence
-            result = evidence_result
-        coverage.append(provider_coverage)
-        evidence.extend(items)
-        a = result.accounting
-        diagnostics.append(
-            RCAProviderDiagnostic(
-                provider=provider,
-                enabled=True,
-                requests_charged=a.requests_charged,
-                requests_dispatched=a.requests_dispatched,
-                raw_rows=a.raw_samples_parsed,
-                retained_rows=a.unique_samples_retained
-                if provider_coverage.available
-                else 0,
-                response_bytes=a.total_bytes_read,
-                watermark_at=result.watermark_at,
-                watermark_status=result.watermark_status,
-                staleness_reason=result.staleness_reason,
-                failure=result.failure,
-            )
-        )
-    context = _freeze_rca_context(admitted, tuple(evidence), tuple(coverage))
-    kept = {e.evidence_id for e in context.evidence}
-    diagnostics = [
-        d.model_copy(
-            update={
-                "dropped_evidence_items": len(
-                    {
-                        e.evidence_id
-                        for e in evidence
-                        if e.provider == d.provider.value and e.evidence_id not in kept
-                    }
+            if assembly_span is not None:
+                obs_prov = safe_merge_provenance(
+                    obs_prov,
+                    context_fingerprint=final_assembled.context.context_fingerprint,
                 )
-            }
-        )
-        for d in diagnostics
-    ]
-    diagnostics.sort(key=lambda d: d.provider.value)
-    assembled = RCAContextAssemblyResult(
-        admitted=admitted,
-        topology_source_kind=admission.topology_source_kind,
-        context=context,
-        diagnostics=tuple(diagnostics),
-        failures=tuple(d.failure for d in diagnostics if d.failure is not None),
-        total_requests_charged=budget.total_charged,
-        total_response_bytes=sum(d.response_bytes for d in diagnostics),
-        elapsed_assembly_ns=elapsed_before_deadline(),
-    )
-    # Include the result's own validation/fingerprint work in the same deadline.
-    return assembled.model_copy(
-        update={"elapsed_assembly_ns": elapsed_before_deadline()}
-    )
+                assembly_span.bind(obs_prov)
+                is_partial = bool(final_assembled.failures) or any(
+                    not c.available for c in final_assembled.context.providers
+                )
+                assembly_span.set_fields(
+                    reported_failure_count=len(final_assembled.failures),
+                    business_reason="PARTIAL_CONTEXT" if is_partial else None,
+                )
+            return final_assembled
+        except BaseException as exc:
+            if assembly_span is not None and not isinstance(
+                exc, asyncio.CancelledError
+            ):
+                if failure_hint is not None:
+                    assembly_span.classify_failure(
+                        failure_code=failure_hint[0],
+                        status=failure_hint[1],
+                        recoverable=failure_hint[2],
+                    )
+                elif isinstance(exc, (RCAContextAssemblyError, RCAContextLimitError)):
+                    if _has_cause(exc, TimeoutError):
+                        assembly_span.classify_failure(
+                            failure_code="QUERY_TIMEOUT",
+                            status="TIMEOUT",
+                            recoverable=exc.failure.recoverable,
+                        )
+                    elif _has_cause(exc, TopologyVersionMismatchError) or _has_cause(
+                        exc, BlastRadiusTopologyMismatchError
+                    ):
+                        assembly_span.classify_failure(
+                            failure_code="TENANT_OR_VERSION_MISMATCH",
+                            recoverable=exc.failure.recoverable,
+                        )
+                    else:
+                        obs_code = (
+                            "INVALID_HANDOFF"
+                            if exc.failure.stage == "INPUT"
+                            and exc.failure.code != FailureCode.TOPOLOGY_MISMATCH
+                            else "STALE_GRAPH"
+                            if exc.failure.code == FailureCode.TOPOLOGY_MISMATCH
+                            else "CONTEXT_FAILURE"
+                        )
+                        assembly_span.classify_failure(
+                            failure_code=obs_code,
+                            recoverable=exc.failure.recoverable,
+                        )
+            raise
 
 
 def serialize_context_assembly_result(result: RCAContextAssemblyResult) -> bytes:

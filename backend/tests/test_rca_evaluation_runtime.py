@@ -161,7 +161,6 @@ def test_runtime_module_ast_purity_and_deferred_modules_absent() -> None:
 
     # Deferred P1/5.13 modules must remain absent.
     for deferred in (
-        "observability.py",
         "confidence.py",
     ):
         assert not (BACKEND / "app/rca" / deferred).exists()

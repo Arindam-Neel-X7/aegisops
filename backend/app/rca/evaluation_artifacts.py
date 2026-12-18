@@ -1822,83 +1822,137 @@ def verify_package(
     expected_source_sha256: str,
     expected_verifier_sha256: str,
     expected_manifest_sha256: str,
+    observer: Any | None = None,
+    parent_operation_id: str | None = None,
+    observation_provenance: Any | None = None,
 ) -> dict[str, Any]:
     """Read-only complete verification; never calls the producer metrics or renderer."""
-    _no_links(root)
-    manifest_raw = _read(root, "manifest.json")
-    if _sha(manifest_raw) != _pin(expected_manifest_sha256):
-        _fail("Manifest trust pin mismatch")
-    manifest = _parse(manifest_raw)
-    names = [r["relative_path"] for r in manifest["files"]]
-    if (
-        len(names) + 1 > MAX_FILES
-        or names != sorted(names)
-        or len(set(names)) != len(names)
-    ):
-        _fail("Manifest path order/count mismatch")
-    if (
-        type(manifest.get("total_bytes")) is not int
-        or manifest["total_bytes"] > MAX_BYTES
-        or sum(r["bytes"] for r in manifest["files"]) != manifest["total_bytes"]
-    ):
-        _fail("Manifest total byte cap mismatch")
-    actual = set()
-    for p in root.rglob("*"):
-        _no_links(p)
-        if p.is_file():
-            actual.add(p.relative_to(root).as_posix())
-        elif not p.is_dir():
-            _fail("Nonregular package entry")
-    if actual != set(names) | {"manifest.json"}:
-        _fail("Package closed file set mismatch")
-    files = {
-        name: _read(
-            root,
-            name,
-            MAX_RAW
-            if name in ("raw_outcomes.jsonl", "source_observations.jsonl")
-            else MAX_BLOB,
+    from contextlib import nullcontext
+
+    from app.rca.observability import active_observer, safe_merge_provenance
+
+    obs = active_observer(observer)
+    obs_prov = (
+        safe_merge_provenance(observation_provenance) if obs is not None else None
+    )
+    verify_cm: Any = (
+        obs.operation(
+            "evaluation.verify",
+            route="EVALUATION_VERIFICATION",
+            provenance=obs_prov,
+            parent_operation_id=parent_operation_id,
         )
-        for name in actual
-    }
-    context, rows = _validate_memory(
-        files,
-        expected_raw_sha256=expected_raw_sha256,
-        expected_protocol_sha256=expected_protocol_sha256,
-        expected_source_sha256=expected_source_sha256,
-        expected_verifier_sha256=expected_verifier_sha256,
+        if obs is not None and obs_prov is not None
+        else nullcontext(None)
     )
-    verifier = _independent(
-        root / "verification/verify_phase5_rca_evaluation.py", expected_verifier_sha256
-    )
-    truth: dict[str, Any] = {}
-    for name in context["truth_files"]:
-        joined = verifier["load_truth_map"](
-            root / name, root / "evaluator_inputs/topologies.json"
-        )
-        if truth.keys() & joined.keys():
-            _fail("Duplicate truth case")
-        truth.update(joined)
-    bundle = verifier["recompute_from_raw"](
-        rows,
-        truth_map=truth,
-        raw_outcomes_sha256=expected_raw_sha256,
-        protocol_fingerprint=context["protocol_fingerprint"],
-        artifacts_root=root,
-    )
-    _verify_projections(files, bundle, rows, context["scope"])
-    return dict(
-        verified=True,
-        verification_scope="complete_package",
-        non_writing=True,
-        scope=context["scope"],
-        manifest_sha256=expected_manifest_sha256,
-        raw_sha256=expected_raw_sha256,
-        source_bundle_sha256=expected_source_sha256,
-        files_checked=len(files),
-        raw_trials=len(rows),
-        source_bindings_verified=bundle["source_bindings_verified"],
-    )
+    with verify_cm as verify_span:
+        try:
+            _no_links(root)
+            manifest_raw = _read(root, "manifest.json")
+            if _sha(manifest_raw) != _pin(expected_manifest_sha256):
+                _fail("Manifest trust pin mismatch")
+            manifest = _parse(manifest_raw)
+            names = [r["relative_path"] for r in manifest["files"]]
+            if (
+                len(names) + 1 > MAX_FILES
+                or names != sorted(names)
+                or len(set(names)) != len(names)
+            ):
+                _fail("Manifest path order/count mismatch")
+            if (
+                type(manifest.get("total_bytes")) is not int
+                or manifest["total_bytes"] > MAX_BYTES
+                or sum(r["bytes"] for r in manifest["files"]) != manifest["total_bytes"]
+            ):
+                _fail("Manifest total byte cap mismatch")
+            actual = set()
+            for p in root.rglob("*"):
+                _no_links(p)
+                if p.is_file():
+                    actual.add(p.relative_to(root).as_posix())
+                elif not p.is_dir():
+                    _fail("Nonregular package entry")
+            if actual != set(names) | {"manifest.json"}:
+                _fail("Package closed file set mismatch")
+            files = {
+                name: _read(
+                    root,
+                    name,
+                    MAX_RAW
+                    if name in ("raw_outcomes.jsonl", "source_observations.jsonl")
+                    else MAX_BLOB,
+                )
+                for name in actual
+            }
+            context, rows = _validate_memory(
+                files,
+                expected_raw_sha256=expected_raw_sha256,
+                expected_protocol_sha256=expected_protocol_sha256,
+                expected_source_sha256=expected_source_sha256,
+                expected_verifier_sha256=expected_verifier_sha256,
+            )
+            verifier = _independent(
+                root / "verification/verify_phase5_rca_evaluation.py",
+                expected_verifier_sha256,
+            )
+            truth: dict[str, Any] = {}
+            for name in context["truth_files"]:
+                joined = verifier["load_truth_map"](
+                    root / name, root / "evaluator_inputs/topologies.json"
+                )
+                if truth.keys() & joined.keys():
+                    _fail("Duplicate truth case")
+                truth.update(joined)
+            bundle = verifier["recompute_from_raw"](
+                rows,
+                truth_map=truth,
+                raw_outcomes_sha256=expected_raw_sha256,
+                protocol_fingerprint=context["protocol_fingerprint"],
+                artifacts_root=root,
+            )
+            _verify_projections(files, bundle, rows, context["scope"])
+            result = dict(
+                verified=True,
+                verification_scope="complete_package",
+                non_writing=True,
+                scope=context["scope"],
+                manifest_sha256=expected_manifest_sha256,
+                raw_sha256=expected_raw_sha256,
+                source_bundle_sha256=expected_source_sha256,
+                files_checked=len(files),
+                raw_trials=len(rows),
+                source_bindings_verified=bundle["source_bindings_verified"],
+            )
+        except BaseException:
+            if verify_span is not None:
+                try:
+                    verify_span.classify_failure(
+                        failure_code="EVALUATION_FAILURE", recoverable=False
+                    )
+                except Exception:
+                    pass
+            raise
+
+        if verify_span is not None:
+            try:
+                code_revs = {
+                    r.get("code_revision")
+                    for r in rows
+                    if isinstance(r, dict) and type(r.get("code_revision")) is str
+                }
+                bind_kwargs: dict[str, Any] = {
+                    "run_id": expected_manifest_sha256,
+                    "executed_source_bundle_sha256": expected_source_sha256,
+                }
+                if len(code_revs) == 1:
+                    bind_kwargs["code_revision"] = next(iter(code_revs))
+                verify_span.bind(safe_merge_provenance(obs_prov, **bind_kwargs))
+                verify_span.set_fields(
+                    reported_failure_count=0, business_reason="VERIFIED"
+                )
+            except Exception:
+                pass
+        return result
 
 
 def write_staging(

@@ -241,7 +241,6 @@ def test_repository_ast_never_owns_transactions_and_deferred_modules_absent() ->
     assert (BACKEND_DIR / "app" / "rca" / "service.py").exists()
     for deferred in (
         "confidence.py",
-        "observability.py",
     ):
         assert not (BACKEND_DIR / "app" / "rca" / deferred).exists()
 

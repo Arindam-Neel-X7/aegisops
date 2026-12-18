@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from pydantic import TypeAdapter
 
@@ -51,6 +51,10 @@ from app.rca.service import (
     FailureStage,
     RCALifecycleExecutionError,
 )
+
+if TYPE_CHECKING:
+    from app.rca.observability import RCAObserver
+    from app.rca.observability_contracts import RCAObservationProvenance
 
 
 class EngineReason(StrEnum):
@@ -148,12 +152,77 @@ def _own_computation_input(value: AnalysisComputationInput) -> AnalysisComputati
     return AnalysisComputationInput(request, registration, context)
 
 
+def _recoverable_of(exc: BaseException) -> bool | None:
+    try:
+        if isinstance(exc, RCAEngineError):
+            engine_rec = exc.recoverable
+            return engine_rec if type(engine_rec) is bool else None  # noqa: E721
+        failure = getattr(exc, "failure", None)
+        failure_rec = (
+            getattr(failure, "recoverable", None) if failure is not None else None
+        )
+        return failure_rec if type(failure_rec) is bool else None  # noqa: E721
+    except Exception:
+        return None
+
+
+def _ranking_failure_code(exc: BaseException) -> str:
+    try:
+        for attr in ("observation_failure_code", "reason"):
+            marker = getattr(exc, attr, None)
+            if type(marker) is str and marker == "CONFIDENCE_FAILURE":  # noqa: E721
+                return "CONFIDENCE_FAILURE"
+    except Exception:
+        pass
+    return "RANKING_FAILURE"
+
+
+def _observe_stage(
+    obs: RCAObserver | None,
+    operation: str,
+    provenance: RCAObservationProvenance | None,
+    parent_operation_id: str | None,
+    call: Callable[[], T],
+    *,
+    failure_code: str | Callable[[BaseException], str],
+    on_success: Callable[[Any, T], None] | None = None,
+) -> T:
+    if obs is None or provenance is None:
+        return call()
+    with obs.operation(
+        operation,
+        route="ENGINE_COMPUTE",
+        provenance=provenance,
+        parent_operation_id=parent_operation_id,
+    ) as span:
+        try:
+            result = call()
+        except BaseException as exc:
+            try:
+                code = failure_code(exc) if callable(failure_code) else failure_code
+                span.classify_failure(
+                    failure_code=code, recoverable=_recoverable_of(exc)
+                )
+            except Exception:
+                pass
+            raise
+        if on_success is not None:
+            try:
+                on_success(span, result)
+            except Exception:
+                pass
+        return result
+
+
 def compute_analysis(
     computation_input: AnalysisComputationInput,
     *,
     checkpoint: RuntimeCheckpointRecord,
     expected: RuntimeCheckpointPins,
     executed_source_bundle_sha256: str,
+    observer: RCAObserver | None = None,
+    parent_operation_id: str | None = None,
+    observation_provenance: RCAObservationProvenance | None = None,
 ) -> AnalysisComputationOutput:
     """Compute once from exact retained inputs; never infer trusted pins.
 
@@ -161,8 +230,43 @@ def compute_analysis(
     from the request by default. A completed delivery bypasses computation in the
     persistence lifecycle; this function accepts only unfinished registered work.
     """
+    from app.rca.observability import (
+        active_observer,
+        provenance_from_validated_input,
+        safe_merge_provenance,
+    )
+
+    obs = active_observer(observer)
+    obs_prov = (
+        safe_merge_provenance(observation_provenance) if obs is not None else None
+    )
+
+    def _bind_owned_provenance(
+        span: Any, owned_input: AnalysisComputationInput
+    ) -> None:
+        nonlocal obs_prov
+        merged = provenance_from_validated_input(
+            owned_input.analysis_registration.rca_input, base=obs_prov
+        )
+        obs_prov = safe_merge_provenance(
+            merged,
+            request_id=str(owned_input.request.request_id),
+            analysis_id=str(owned_input.analysis_registration.analysis_id),
+            context_fingerprint=owned_input.bound_context.context_fingerprint,
+        )
+        span.bind(obs_prov)
+
     owned = _checked(
-        EngineReason.INVALID_INPUT, lambda: _own_computation_input(computation_input)
+        EngineReason.INVALID_INPUT,
+        lambda: _observe_stage(
+            obs,
+            "input.revalidate_computation",
+            obs_prov,
+            parent_operation_id,
+            lambda: _own_computation_input(computation_input),
+            failure_code="INVALID_HANDOFF",
+            on_success=_bind_owned_provenance,
+        ),
     )
     registration = owned.analysis_registration
     actual_bundle = _checked(
@@ -193,18 +297,54 @@ def compute_analysis(
         raise RCAEngineError(EngineReason.RECOVERABLE_CONTEXT)
     generation = _checked(
         EngineReason.CANDIDATE_FAILURE,
-        lambda: generate_candidates_from_assembly(assembly),
+        lambda: _observe_stage(
+            obs,
+            "candidate.generate",
+            obs_prov,
+            parent_operation_id,
+            lambda: generate_candidates_from_assembly(assembly),
+            failure_code="CANDIDATE_FAILURE",
+            on_success=lambda span, gen: span.set_fields(
+                reported_failure_count=0,
+                business_reason="NO_CANDIDATES"
+                if not gen.candidates
+                else "TRUNCATED"
+                if gen.truncated
+                else None,
+            ),
+        ),
     )
     scoring = _checked(
         EngineReason.SCORING_FAILURE,
-        lambda: score_candidates_from_assembly(
-            generation=generation, assembly=assembly
+        lambda: _observe_stage(
+            obs,
+            "score.compute",
+            obs_prov,
+            parent_operation_id,
+            lambda: score_candidates_from_assembly(
+                generation=generation, assembly=assembly
+            ),
+            failure_code="SCORING_FAILURE",
+            on_success=lambda span, _sc: span.set_fields(reported_failure_count=0),
         ),
     )
     ranking = _checked(
         EngineReason.RANKING_FAILURE,
-        lambda: rank_hypotheses(
-            scoring=scoring, generation=generation, assembly=assembly
+        lambda: _observe_stage(
+            obs,
+            "ranking.decide",
+            obs_prov,
+            parent_operation_id,
+            lambda: rank_hypotheses(
+                scoring=scoring, generation=generation, assembly=assembly
+            ),
+            failure_code=_ranking_failure_code,
+            on_success=lambda span, rk: span.set_fields(
+                reported_failure_count=len(rk.failures),
+                business_reason=f"{rk.status.value}:{rk.reason.value}"
+                if rk.reason is not None
+                else rk.status.value,
+            ),
         ),
     )
     # These pins come from the separately computed/validated stage outputs, not
@@ -221,14 +361,33 @@ def compute_analysis(
     )
     explanation = _checked(
         EngineReason.EXPLANATION_FAILURE,
-        lambda: build_hypothesis_explanations(
-            ranking=ranking, generation=generation, assembly=assembly, expected=pins
+        lambda: _observe_stage(
+            obs,
+            "explanation.build",
+            obs_prov,
+            parent_operation_id,
+            lambda: build_hypothesis_explanations(
+                ranking=ranking, generation=generation, assembly=assembly, expected=pins
+            ),
+            failure_code="EXPLANATION_FAILURE",
+            on_success=lambda span, _exp: span.set_fields(reported_failure_count=0),
         ),
     )
     explanation = _checked(
         EngineReason.EXPLANATION_FAILURE,
-        lambda: validate_hypothesis_explanations(
-            result=explanation, generation=generation, assembly=assembly, expected=pins
+        lambda: _observe_stage(
+            obs,
+            "explanation.validate",
+            obs_prov,
+            parent_operation_id,
+            lambda: validate_hypothesis_explanations(
+                result=explanation,
+                generation=generation,
+                assembly=assembly,
+                expected=pins,
+            ),
+            failure_code="EXPLANATION_FAILURE",
+            on_success=lambda span, _exp: span.set_fields(reported_failure_count=0),
         ),
     )
 
@@ -283,7 +442,23 @@ def compute_analysis(
             ),
         )
 
-    return _checked(EngineReason.RESULT_BINDING_FAILURE, assemble_result)
+    return _checked(
+        EngineReason.RESULT_BINDING_FAILURE,
+        lambda: _observe_stage(
+            obs,
+            "result.bind",
+            obs_prov,
+            parent_operation_id,
+            assemble_result,
+            failure_code="EXPLANATION_FAILURE",
+            on_success=lambda span, _out: span.set_fields(
+                reported_failure_count=len(ranking.failures),
+                business_reason=f"{ranking.status.value}:{ranking.reason.value}"
+                if ranking.reason is not None
+                else ranking.status.value,
+            ),
+        ),
+    )
 
 
 @dataclass(frozen=True)
@@ -297,6 +472,9 @@ class RCAAnalysisComputer:
     checkpoint: RuntimeCheckpointRecord
     expected: RuntimeCheckpointPins
     executed_source_bundle_sha256: str
+    observer: RCAObserver | None = None
+    parent_operation_id: str | None = None
+    observation_provenance: RCAObservationProvenance | None = None
 
     async def __call__(
         self, computation_input: AnalysisComputationInput
@@ -306,4 +484,7 @@ class RCAAnalysisComputer:
             checkpoint=self.checkpoint,
             expected=self.expected,
             executed_source_bundle_sha256=self.executed_source_bundle_sha256,
+            observer=self.observer,
+            parent_operation_id=self.parent_operation_id,
+            observation_provenance=self.observation_provenance,
         )
