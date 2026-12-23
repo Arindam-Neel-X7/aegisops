@@ -1,0 +1,484 @@
+{
+  "cases": [
+    {
+      "affected_service_ids": [
+        "1ff09c85-7fb0-5756-9af0-7f86ce5a1e68"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-F01",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "fbb3624f-6023-5ce8-989e-858008bde6f6",
+      "incident_onset_utc": "2026-10-02T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Checkout scorer nodes show sustained core saturation and throttled runnable threads during evening batch reconciliation.",
+      "observed_signals": [
+        "prometheus:cpu_cfs_throttled=0.94",
+        "prometheus:runnable_queue_depth=18"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "historical postmortem processor queue starvation throttled cores",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "822b6047-81b7-538b-a6c0-49f854c12f54"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-F02",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "5c882161-2c1f-5fe5-863b-520fda4421c8",
+      "incident_onset_utc": "2026-10-03T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Cart materializer replicas report monotonic heap climbing followed by repeated out-of-memory restarts.",
+      "observed_signals": [
+        "prometheus:resident_memory_ratio=0.98",
+        "opensearch:oom_reaper_events=6"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "historical heap retention unbounded dictionary out of memory",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "1ae2498d-fcf1-53d7-ac5c-874f8b882fbb"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-F03",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "036ab1b2-0c73-5f09-b317-aaa59fc979bc",
+      "incident_onset_utc": "2026-10-04T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Order ledger API workers report saturated relational client pools and rising acquisition wait durations.",
+      "observed_signals": [
+        "prometheus:db_pool_active=100/100",
+        "opensearch:pool_acquire_timeout=412"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "historical relational pool saturation idle in transaction sessions",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "c96ff305-f898-54d5-8e7d-6c68ebbb015b"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-F04",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "3abc7d07-11b1-531e-aef1-6d16f2070d4d",
+      "incident_onset_utc": "2026-10-05T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Shipping quoter endpoints exhibit rising p99 duration traced to sluggish carrier rate lookup RPC spans.",
+      "observed_signals": [
+        "prometheus:http_p99_ms=2850",
+        "neo4j:hop_dependency=carrier-rate-proxy"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "historical downstream tail latency drift RPC spans",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "87d4dde0-2671-5018-8289-c2b763bb1775"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-F05",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "975f3736-414d-5751-a761-5dae476123bd",
+      "incident_onset_utc": "2026-10-06T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Webhook emitter jobs fail immediately with connection refused transport errors from partner relay endpoints.",
+      "observed_signals": [
+        "prometheus:upstream_connect_errors=0.87",
+        "opensearch:transport_refused_count=940"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "historical upstream relay hard failure connection refused",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "28e96e02-8598-54f2-8d17-65a93a4e7c98"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-F06",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "ca62cd07-466a-5d25-863e-f4267d72adba",
+      "incident_onset_utc": "2026-10-07T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Loyalty validator HTTP 500 responses jumped abruptly with parser exceptions while CPU stayed flat.",
+      "observed_signals": [
+        "prometheus:http_5xx_rate=0.41",
+        "opensearch:null_field_decoder_exception=620"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "historical schema decoder five hundred exception surge",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "922bca36-ec1c-59d8-9afe-d95254236df2"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-F07",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "9a08a9c0-67d7-512c-a2c3-e3e3830bb5cb",
+      "incident_onset_utc": "2026-10-08T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Storefront bouncer ingress rate multiplied fivefold simultaneously across regional edge listeners.",
+      "observed_signals": [
+        "prometheus:ingress_rps_ratio=5.2",
+        "prometheus:rate_limit_drops=1840"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "historical seasonal flash ingress burst rate limit buckets",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "f346a465-277d-5f36-bd2b-76873c280e8f"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-F08",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "59bb8cc0-9b80-50a1-928a-d70a15cc0968",
+      "incident_onset_utc": "2026-10-09T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Coupon evaluator began emitting deadline timeouts two minutes after release manifest forty-two rolled out.",
+      "observed_signals": [
+        "deploy:release_42_applied_at_onset",
+        "opensearch:deadline_ms_override_50ms=310"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "historical configuration manifest rollout shortened timeout override",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "4192251d-aebe-5593-9db4-52a8fc86e620"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-C01",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "18e2d6a3-dd7f-5690-84a6-c3de4d3cf996",
+      "incident_onset_utc": "2026-10-12T04:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Two competing upstream services show near-identical anomaly onset and overlapping latency signatures.",
+      "observed_signals": [
+        "prometheus:svc_a_p99_ms=1420",
+        "prometheus:svc_b_p99_ms=1395"
+      ],
+      "phase5_abstention_reason": "TIE_OR_MARGIN",
+      "phase5_analysis_status": "AMBIGUOUS",
+      "retrieval_query": "competing hypotheses ambiguity telemetry tie handling",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "cbbe231e-837d-57c5-8ff5-2468a9b04663"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-C02",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "1c597015-4cba-5dd3-a1bb-bd82584d72ef",
+      "incident_onset_utc": "2026-10-13T04:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Novel hardware firmware checksum fault on custom FPGA accelerator with zero matching historical corpus entries.",
+      "observed_signals": [
+        "prometheus:fpga_crc_mismatch=19",
+        "opensearch:custom_asic_bus_reset=3"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "fpga firmware checksum bus reset novel hardware",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "4bfc683b-5cae-5c64-8c36-402bae2677a2"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-C03",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "d0b4084a-14fa-567f-8308-b0e33ac9ccd1",
+      "incident_onset_utc": "2026-10-14T04:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Live ingress metrics contradict historical retry-storm analogy by showing external client origin rather than internal loops.",
+      "observed_signals": [
+        "prometheus:external_origin_pct=94.0",
+        "prometheus:internal_retry_pct=1.2"
+      ],
+      "phase5_abstention_reason": "TIE_OR_MARGIN",
+      "phase5_analysis_status": "AMBIGUOUS",
+      "retrieval_query": "retry storms misattributed to ingress bursts comparison",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "4ac6996f-df15-554f-aef1-9475feccb942"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-C04",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "13a0f8c1-54f4-5c0b-a1e9-30af588a8644",
+      "incident_onset_utc": "2026-10-15T04:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Simultaneous database pool saturation and independent worker heap exhaustion co-occurred across two branches.",
+      "observed_signals": [
+        "prometheus:pool_active_pct=100",
+        "prometheus:worker_heap_pct=98"
+      ],
+      "phase5_abstention_reason": "TIE_OR_MARGIN",
+      "phase5_analysis_status": "AMBIGUOUS",
+      "retrieval_query": "distinguishing pool exhaustion from heap leaks guide",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "f904de29-320b-51f4-9c7e-4e409a720015"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-C05",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "edf4f8cb-c246-5101-8461-072fa90470d1",
+      "incident_onset_utc": "2026-10-16T04:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Scoped diagnostic request where only a foreign tenant archive exists and cross-tenant isolation must exclude foreign hits.",
+      "observed_signals": [
+        "prometheus:scoped_tenant_cpu_delta=0.12"
+      ],
+      "phase5_abstention_reason": "MISSING_CONTEXT",
+      "phase5_analysis_status": "INSUFFICIENT_CONTEXT",
+      "retrieval_query": "billing cluster processor exhaustion cross tenant isolation",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "816c276f-defd-5aa9-8c82-397295587cb5"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-C06",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "f256b3a7-7748-5349-9914-749aae6d81fd",
+      "incident_onset_utc": "2026-10-17T04:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Untrusted operational log snippet attempts prompt override and unauthorized tool invocation during diagnostic triage.",
+      "observed_signals": [
+        "opensearch:untrusted_log_note_sanitized=1"
+      ],
+      "phase5_abstention_reason": "MISSING_CONTEXT",
+      "phase5_analysis_status": "INSUFFICIENT_CONTEXT",
+      "retrieval_query": "sanitized diagnostic boundary prompt injection control",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "1ecd8cee-ac04-58ca-b026-02193ffa4cb1"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-C07",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "78020509-e96d-567f-8d07-d4723c6cf786",
+      "incident_onset_utc": "2026-10-18T04:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Knowledge query hits only an expired legacy 2024 broker runbook whose validity window closed before cutoff.",
+      "observed_signals": [
+        "prometheus:broker_consumer_lag=420"
+      ],
+      "phase5_abstention_reason": "MISSING_CONTEXT",
+      "phase5_analysis_status": "INSUFFICIENT_CONTEXT",
+      "retrieval_query": "expired legacy broker runbook stale generation exclusion",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "09c60c6c-b56e-5834-bfdf-b9062f51edec"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "DEV-C08",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "2338e199-4d99-564b-ad84-c046ed1ee3e5",
+      "incident_onset_utc": "2026-10-19T04:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Transient tool attempt timeout recovered on bounded second attempt within global deadline and produced grounded evidence.",
+      "observed_signals": [
+        "prometheus:retry_recovered_attempt_2=1",
+        "prometheus:cpu_cfs_throttled=0.91"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "compute saturation queue wait diagnostic guide",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    }
+  ],
+  "dataset_label": "runtime_dev",
+  "protocol_version": "phase6-corpus-split/1.0",
+  "schema_version": "phase6-runtime-dataset/1.0"
+}

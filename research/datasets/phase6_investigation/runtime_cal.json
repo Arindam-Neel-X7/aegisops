@@ -1,0 +1,247 @@
+{
+  "cases": [
+    {
+      "affected_service_ids": [
+        "6cd557eb-17aa-5c36-9aa3-b82bda5efbba"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "CAL-F01",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "f8630483-d3ef-5227-92bd-8e237709cfb2",
+      "incident_onset_utc": "2026-10-26T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Analytics rollup microservices sustained ninety-six percent compute utilization after regex filter expansion.",
+      "observed_signals": [
+        "prometheus:worker_cpu_busy=0.96",
+        "prometheus:sched_wait_ms=145"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "compute throttling queue buildup diagnostic comparison",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "685fa271-44e3-57a0-8b46-975d3a60d6a9"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "CAL-F02",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "d15a51b9-5c50-546e-add4-becfdded5573",
+      "incident_onset_utc": "2026-10-27T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Session hydrator pods climbed steadily toward memory ceiling with accelerating collector pauses.",
+      "observed_signals": [
+        "prometheus:heap_used_pct=97.4",
+        "opensearch:container_killed_oom=4"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "resident set growth garbage collection pauses archive",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "1aa317ee-991f-5ba2-aebc-cb1790d33986"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "CAL-F03",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "7cb29f2a-c84c-5e8a-874e-d99ae9364302",
+      "incident_onset_utc": "2026-10-28T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Billing journal handlers exhausted connection slots while backend storage CPU stayed below twenty percent.",
+      "observed_signals": [
+        "prometheus:pool_waiters=84",
+        "prometheus:storage_cpu=0.18"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "client socket pool exhaustion acquisition timeouts",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "b61c71ac-ac29-5995-b27d-1721b98d72bb"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "CAL-F04",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "044b359c-0f83-553e-83a5-9837327c0e3d",
+      "incident_onset_utc": "2026-10-29T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Fraud advisor calls slowed threefold while outbound scoring RPC durations dominated trace timelines.",
+      "observed_signals": [
+        "prometheus:rpc_client_p99_ms=3400",
+        "neo4j:downstream_service=risk-lookup-gw"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "external RPC span slowdown upstream propagation",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "a386a624-8500-5ee8-bcb5-1dd562cb9030"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "CAL-F05",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "942fd9e7-2391-57fa-8c7b-3f67ec616c5e",
+      "incident_onset_utc": "2026-10-30T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Alert courier delivery failed abruptly when regional messaging relay sockets refused new connections.",
+      "observed_signals": [
+        "prometheus:relay_reachable=0",
+        "opensearch:dial_tcp_refused=512"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "unavailable downstream shard connection refused",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "a2a73917-ce70-5393-8f25-0f097a5a3e22"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "CAL-F06",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "be74cd89-da75-53b6-8484-5a4b88bba119",
+      "incident_onset_utc": "2026-10-31T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "SKU normalizer returned sudden five-hundred status bursts tied to malformed decimal serialization.",
+      "observed_signals": [
+        "prometheus:status_500_pct=36.0",
+        "opensearch:decimal_format_fault=408"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "null serialization five hundred spike healthy nodes",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "8a5bf659-2b9c-5da0-b351-1bd4a96b4aab"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "CAL-F07",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "b371162a-a096-56ac-9ed5-741db9e109a6",
+      "incident_onset_utc": "2026-11-01T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Media router edge clusters received four times baseline concurrent connections with zero recent deploys.",
+      "observed_signals": [
+        "prometheus:edge_conn_multiplier=4.3",
+        "prometheus:lb_queue_overflow=710"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "inbound request jump across zones without code change",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    },
+    {
+      "affected_service_ids": [
+        "625da0b0-a2f2-59bb-ac22-8b305bdef6f5"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "CAL-F08",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "6b0e4b09-04c8-5124-8738-d4665dcc0101",
+      "incident_onset_utc": "2026-11-02T02:00:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Tax resolver error budget burned immediately after configuration revision eighty-eight altered retry bounds.",
+      "observed_signals": [
+        "deploy:config_rev_88_preceded_onset",
+        "opensearch:client_deadline_misconfig=225"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "configuration rollout timeout regression timeline",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": null,
+      "upstream_phase5_case_ref": null,
+      "upstream_pins_sha256": null
+    }
+  ],
+  "dataset_label": "runtime_cal",
+  "protocol_version": "phase6-corpus-split/1.0",
+  "schema_version": "phase6-runtime-dataset/1.0"
+}

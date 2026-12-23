@@ -1,0 +1,42 @@
+{
+  "guardrail_manifest_fingerprint": "e6cf4445a27aeb4d63d5faf994883ae5cc80f9b440c6190d9cebc34a179b9ff9",
+  "manifest": {
+    "custom_validation_mandatory": true,
+    "deferred_phase7_nodes": [
+      "await_approval",
+      "execute_remediation",
+      "rollback",
+      "score_risk",
+      "verify_outcome"
+    ],
+    "enforced_local_controls": [
+      "CANONICAL_CLAIM_AND_CITATION_BINDING",
+      "DETERMINISTIC_SECRET_PII_REDACTION",
+      "FORBIDDEN_AUTHORITY_KEYS_AND_TEXT",
+      "READ_ONLY_FIVE_TOOL_ALLOWLIST",
+      "RUNTIME_TRUTH_ISOLATION",
+      "SERVER_TRUSTED_TENANT_AND_CAPABILITY",
+      "STRICT_PYDANTIC_SCHEMAS",
+      "ZERO_APPROVAL_OR_EXECUTION_AUTHORITY"
+    ],
+    "guardrail_version": "phase6-custom-validation/1.0",
+    "mandatory_recommendation_limitations": [
+      "Affected services denote POTENTIAL_SCOPE_NOT_CONFIRMED_IMPACT.",
+      "Confidence is HEURISTIC_UNCALIBRATED (score/100), not calibrated probability.",
+      "Phase 6 recommendation carries risk_assessment_status=NOT_ASSESSED and approval_status=NOT_GRANTED; Phase 7 risk assessment and human approval are mandatory before any action.",
+      "Read-only diagnostic handoff: carries zero tool-execution, approval, or remediation authority.",
+      "Validation status is EVIDENCE_CHECKED; graph reachability and temporal precedence do not prove causation."
+    ],
+    "nemo_activation_preconditions": [
+      "Approved adversarial validation prior to activation",
+      "Exact package and implicit model/fastembed pins",
+      "Poetry solver proof and full affected baseline compatibility",
+      "Separate allocated wall time, tokens and monetary budget"
+    ],
+    "nemo_enabled": false,
+    "presidio_enabled": false,
+    "provider_rail_cannot_override_local_rejection": true,
+    "schema_version": "phase6-guardrail-manifest/1.0",
+    "spacy_enabled": false
+  }
+}

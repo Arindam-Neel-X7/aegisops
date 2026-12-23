@@ -1,0 +1,253 @@
+{
+  "cases": [
+    {
+      "affected_service_ids": [
+        "10ed11a8-4faf-50f5-9903-2417c842278c"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "EX-01_supported_phase4_upstream",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "00f3f243-3dcd-5def-a71f-c8974a8a4b64",
+      "incident_onset_utc": "2026-01-01T00:00:12Z",
+      "incident_revision": 1,
+      "incident_summary": "Authentic frozen Task 5.14-W1 upstream Phase 5 handoff EX-01_supported_phase4_upstream with status COMPLETE.",
+      "observed_signals": [
+        "phase5:handoff_id=7c01f400-8ce8-5c55-8acf-832544e6f98a",
+        "phase5:status=COMPLETE"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "diagnostic reference for upstream phase5 handoff ex-01 supported phase4 upstream",
+      "tenant_id": "aa84cb75-8b58-50b7-90f4-3d882a3fad7f",
+      "upstream_handoff_sha256": "0cf6c238f629e5eb951a14886ab364d43115f3f3ecdf22862308a6bec488da64",
+      "upstream_phase5_case_ref": "EX-01_supported_phase4_upstream",
+      "upstream_pins_sha256": "368879a8468f8e20a2237c2fb5aa1a2909eafe09e84b21efc14378d9819386bf"
+    },
+    {
+      "affected_service_ids": [
+        "10ed11a8-4faf-50f5-9903-2417c842278c",
+        "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+        "936fb446-a6f1-5cf9-88d2-65789b6e6eae",
+        "a423c462-9e3d-5df7-9b88-2a71637a958f",
+        "fdface04-c1df-5daa-ab47-23debcebb2fd"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "EX-02_supported_multihop_propagation",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "41947d89-70fc-544e-adca-d1bc588c646e",
+      "incident_onset_utc": "2026-01-01T00:03:12Z",
+      "incident_revision": 1,
+      "incident_summary": "Authentic frozen Task 5.14-W1 upstream Phase 5 handoff EX-02_supported_multihop_propagation with status COMPLETE.",
+      "observed_signals": [
+        "phase5:handoff_id=fc157f80-1fc2-5168-a37a-6fa461672099",
+        "phase5:status=COMPLETE"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "diagnostic reference for upstream phase5 handoff ex-02 supported multihop propagation",
+      "tenant_id": "33249c9e-957e-54ea-979e-73b6f5b6fda2",
+      "upstream_handoff_sha256": "bb5817013691f83ebae201751e8bb232cef0086ab071708d28855b9056c4f187",
+      "upstream_phase5_case_ref": "EX-02_supported_multihop_propagation",
+      "upstream_pins_sha256": "f823a4419f457dcfbcfbe86be9252027c6256ea867946c7942d5cbd8c0556191"
+    },
+    {
+      "affected_service_ids": [
+        "fdface04-c1df-5daa-ab47-23debcebb2fd"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "EX-03A_ambiguous_with_contradiction",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "520c631f-db49-58cf-9cd8-07a502e78bf5",
+      "incident_onset_utc": "2026-01-01T00:04:10Z",
+      "incident_revision": 1,
+      "incident_summary": "Authentic frozen Task 5.14-W1 upstream Phase 5 handoff EX-03A_ambiguous_with_contradiction with status AMBIGUOUS.",
+      "observed_signals": [
+        "phase5:handoff_id=414e7215-f15c-547f-b19a-96f5b8950d8b",
+        "phase5:status=AMBIGUOUS"
+      ],
+      "phase5_abstention_reason": "TIE_OR_MARGIN",
+      "phase5_analysis_status": "AMBIGUOUS",
+      "retrieval_query": "diagnostic reference for upstream phase5 handoff ex-03a ambiguous with contradiction",
+      "tenant_id": "33249c9e-957e-54ea-979e-73b6f5b6fda2",
+      "upstream_handoff_sha256": "40427e96972d2001a15e08ac1b88344b88202112732ad47d2c8f56d2609e3446",
+      "upstream_phase5_case_ref": "EX-03A_ambiguous_with_contradiction",
+      "upstream_pins_sha256": "75f23b54e12a20702759b5fd2a60f95abb1cc3038e99c12da10c9c15fd9b1875"
+    },
+    {
+      "affected_service_ids": [
+        "fdface04-c1df-5daa-ab47-23debcebb2fd"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "EX-03B_insufficient_context",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "dcf72237-b209-5f6d-90dc-f4f2ee0983d4",
+      "incident_onset_utc": "2026-01-01T00:04:10Z",
+      "incident_revision": 1,
+      "incident_summary": "Authentic frozen Task 5.14-W1 upstream Phase 5 handoff EX-03B_insufficient_context with status INSUFFICIENT_CONTEXT.",
+      "observed_signals": [
+        "phase5:handoff_id=ad7886e4-5bd7-579d-85d4-51dab0da35f1",
+        "phase5:status=INSUFFICIENT_CONTEXT"
+      ],
+      "phase5_abstention_reason": "MISSING_CONTEXT",
+      "phase5_analysis_status": "INSUFFICIENT_CONTEXT",
+      "retrieval_query": "diagnostic reference for upstream phase5 handoff ex-03b insufficient context",
+      "tenant_id": "33249c9e-957e-54ea-979e-73b6f5b6fda2",
+      "upstream_handoff_sha256": "c18a8528d6f3a625574f05c4ac85bf3b6aad191fa66782306693d51d636ad6e6",
+      "upstream_phase5_case_ref": "EX-03B_insufficient_context",
+      "upstream_pins_sha256": "1a16c78e456e0caac8aac45a3ee5f8e13ca7de91ecd7cae8c52fb90aa681ab0d"
+    },
+    {
+      "affected_service_ids": [
+        "2b8e9c49-61b0-5a53-821d-6193136b1db2",
+        "936fb446-a6f1-5cf9-88d2-65789b6e6eae"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "EX-04_multiple_cause_simultaneous",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "b10c007b-5236-5e58-aceb-7d69f46d11d4",
+      "incident_onset_utc": "2026-01-01T00:04:10Z",
+      "incident_revision": 1,
+      "incident_summary": "Authentic frozen Task 5.14-W1 upstream Phase 5 handoff EX-04_multiple_cause_simultaneous with status AMBIGUOUS.",
+      "observed_signals": [
+        "phase5:handoff_id=3a6a3cd3-9ce9-5179-b2ac-2d78465efc90",
+        "phase5:status=AMBIGUOUS"
+      ],
+      "phase5_abstention_reason": "TIE_OR_MARGIN",
+      "phase5_analysis_status": "AMBIGUOUS",
+      "retrieval_query": "diagnostic reference for upstream phase5 handoff ex-04 multiple cause simultaneous",
+      "tenant_id": "33249c9e-957e-54ea-979e-73b6f5b6fda2",
+      "upstream_handoff_sha256": "f3f17452d403c29dde27666cf2cf6b90015ffe722ab71e1f7000cb57c3517a03",
+      "upstream_phase5_case_ref": "EX-04_multiple_cause_simultaneous",
+      "upstream_pins_sha256": "8a94d3efd05fd251fd655c3c68584816e8b2365f57163f7964bedd5236b37b53"
+    },
+    {
+      "affected_service_ids": [
+        "276dc28d-a0f7-58eb-bd18-5b0d0d26e3c5"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "EX-05_rev1_superseded",
+      "environment": "production",
+      "historical_non_current": true,
+      "incident_id": "c4f8443c-8853-5627-aab2-24f406668702",
+      "incident_onset_utc": "2026-08-10T12:10:00Z",
+      "incident_revision": 1,
+      "incident_summary": "Authentic frozen Task 5.14-W1 upstream Phase 5 handoff EX-05_rev1_superseded with status AMBIGUOUS.",
+      "observed_signals": [
+        "phase5:handoff_id=9ce8c382-e90c-5b6f-9145-9044199b3a76",
+        "phase5:status=AMBIGUOUS"
+      ],
+      "phase5_abstention_reason": "TIE_OR_MARGIN",
+      "phase5_analysis_status": "AMBIGUOUS",
+      "retrieval_query": "diagnostic reference for upstream phase5 handoff ex-05 rev1 superseded",
+      "tenant_id": "3dedec33-9537-474b-a757-c9a9cf8faaef",
+      "upstream_handoff_sha256": "3dd7d42d6d7c0ce629419eeeda7ce5fcba92f3d0c5723ca0e1b47fa0cb34fd9d",
+      "upstream_phase5_case_ref": "EX-05_rev1_superseded",
+      "upstream_pins_sha256": "15b8984af9a823005c995bb01091362c89033ecaf727c0c19126125fd6b2f21a"
+    },
+    {
+      "affected_service_ids": [
+        "276dc28d-a0f7-58eb-bd18-5b0d0d26e3c5"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "EX-05_rev2_current",
+      "environment": "production",
+      "historical_non_current": false,
+      "incident_id": "c4f8443c-8853-5627-aab2-24f406668702",
+      "incident_onset_utc": "2026-08-10T12:10:00Z",
+      "incident_revision": 2,
+      "incident_summary": "Authentic frozen Task 5.14-W1 upstream Phase 5 handoff EX-05_rev2_current with status AMBIGUOUS.",
+      "observed_signals": [
+        "phase5:handoff_id=735ec621-0806-5285-903c-cfc259b37b57",
+        "phase5:status=AMBIGUOUS"
+      ],
+      "phase5_abstention_reason": "TIE_OR_MARGIN",
+      "phase5_analysis_status": "AMBIGUOUS",
+      "retrieval_query": "diagnostic reference for upstream phase5 handoff ex-05 rev2 current",
+      "tenant_id": "3dedec33-9537-474b-a757-c9a9cf8faaef",
+      "upstream_handoff_sha256": "18dbae08d24ad04a63eab468a063c788ddab9fe05d366206122496e67b082684",
+      "upstream_phase5_case_ref": "EX-05_rev2_current",
+      "upstream_pins_sha256": "1a3b0ac40d5524e0bc6b666fad33ee2153e856291a958635736921f9d7dad720"
+    },
+    {
+      "affected_service_ids": [
+        "a423c462-9e3d-5df7-9b88-2a71637a958f",
+        "fdface04-c1df-5daa-ab47-23debcebb2fd"
+      ],
+      "allowed_read_tools": [
+        "get_deployment_history",
+        "query_neo4j_graph",
+        "query_opensearch",
+        "query_prometheus",
+        "search_vector_knowledge_base"
+      ],
+      "case_id": "EX-06A_high_confidence_wrong_cause",
+      "environment": "evaluation",
+      "historical_non_current": false,
+      "incident_id": "d4164608-ae20-53aa-b420-b8ae323d6b7b",
+      "incident_onset_utc": "2026-01-01T00:03:12Z",
+      "incident_revision": 1,
+      "incident_summary": "Authentic frozen Task 5.14-W1 upstream Phase 5 handoff EX-06A_high_confidence_wrong_cause with status COMPLETE.",
+      "observed_signals": [
+        "phase5:handoff_id=483d46d9-7dff-5a0f-af67-1fc9cf088e3f",
+        "phase5:status=COMPLETE"
+      ],
+      "phase5_abstention_reason": null,
+      "phase5_analysis_status": "COMPLETE",
+      "retrieval_query": "diagnostic reference for upstream phase5 handoff ex-06a high confidence wrong cause",
+      "tenant_id": "33249c9e-957e-54ea-979e-73b6f5b6fda2",
+      "upstream_handoff_sha256": "b3021741d51a5a7bc46d82d1093f4d71953b56170f8395b04c9feeee646d256b",
+      "upstream_phase5_case_ref": "EX-06A_high_confidence_wrong_cause",
+      "upstream_pins_sha256": "2b8d774a1fe40b83af46f4ed7b45d0da67092a21f722a3c3d851c90a03d167de"
+    }
+  ],
+  "dataset_label": "runtime_heldout_upstream_phase5",
+  "protocol_version": "phase6-corpus-split/1.0",
+  "schema_version": "phase6-runtime-dataset/1.0"
+}

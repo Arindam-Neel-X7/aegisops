@@ -1,0 +1,173 @@
+{
+  "authentic_phase5_upstream_handoffs": {
+    "EX-01_supported_phase4_upstream": {
+      "handoff_id": "7c01f400-8ce8-5c55-8acf-832544e6f98a",
+      "handoff_sha256": "0cf6c238f629e5eb951a14886ab364d43115f3f3ecdf22862308a6bec488da64",
+      "phase5_analysis_status": "COMPLETE",
+      "pins_sha256": "368879a8468f8e20a2237c2fb5aa1a2909eafe09e84b21efc14378d9819386bf"
+    },
+    "EX-02_supported_multihop_propagation": {
+      "handoff_id": "fc157f80-1fc2-5168-a37a-6fa461672099",
+      "handoff_sha256": "bb5817013691f83ebae201751e8bb232cef0086ab071708d28855b9056c4f187",
+      "phase5_analysis_status": "COMPLETE",
+      "pins_sha256": "f823a4419f457dcfbcfbe86be9252027c6256ea867946c7942d5cbd8c0556191"
+    },
+    "EX-03A_ambiguous_with_contradiction": {
+      "handoff_id": "414e7215-f15c-547f-b19a-96f5b8950d8b",
+      "handoff_sha256": "40427e96972d2001a15e08ac1b88344b88202112732ad47d2c8f56d2609e3446",
+      "phase5_analysis_status": "AMBIGUOUS",
+      "pins_sha256": "75f23b54e12a20702759b5fd2a60f95abb1cc3038e99c12da10c9c15fd9b1875"
+    },
+    "EX-03B_insufficient_context": {
+      "handoff_id": "ad7886e4-5bd7-579d-85d4-51dab0da35f1",
+      "handoff_sha256": "c18a8528d6f3a625574f05c4ac85bf3b6aad191fa66782306693d51d636ad6e6",
+      "phase5_analysis_status": "INSUFFICIENT_CONTEXT",
+      "pins_sha256": "1a16c78e456e0caac8aac45a3ee5f8e13ca7de91ecd7cae8c52fb90aa681ab0d"
+    },
+    "EX-04_multiple_cause_simultaneous": {
+      "handoff_id": "3a6a3cd3-9ce9-5179-b2ac-2d78465efc90",
+      "handoff_sha256": "f3f17452d403c29dde27666cf2cf6b90015ffe722ab71e1f7000cb57c3517a03",
+      "phase5_analysis_status": "AMBIGUOUS",
+      "pins_sha256": "8a94d3efd05fd251fd655c3c68584816e8b2365f57163f7964bedd5236b37b53"
+    },
+    "EX-05_rev1_superseded": {
+      "handoff_id": "9ce8c382-e90c-5b6f-9145-9044199b3a76",
+      "handoff_sha256": "3dd7d42d6d7c0ce629419eeeda7ce5fcba92f3d0c5723ca0e1b47fa0cb34fd9d",
+      "phase5_analysis_status": "AMBIGUOUS",
+      "pins_sha256": "15b8984af9a823005c995bb01091362c89033ecaf727c0c19126125fd6b2f21a"
+    },
+    "EX-05_rev2_current": {
+      "handoff_id": "735ec621-0806-5285-903c-cfc259b37b57",
+      "handoff_sha256": "18dbae08d24ad04a63eab468a063c788ddab9fe05d366206122496e67b082684",
+      "phase5_analysis_status": "AMBIGUOUS",
+      "pins_sha256": "1a3b0ac40d5524e0bc6b666fad33ee2153e856291a958635736921f9d7dad720"
+    },
+    "EX-06A_high_confidence_wrong_cause": {
+      "handoff_id": "483d46d9-7dff-5a0f-af67-1fc9cf088e3f",
+      "handoff_sha256": "b3021741d51a5a7bc46d82d1093f4d71953b56170f8395b04c9feeee646d256b",
+      "phase5_analysis_status": "COMPLETE",
+      "pins_sha256": "2b8d774a1fe40b83af46f4ed7b45d0da67092a21f722a3c3d851c90a03d167de"
+    }
+  },
+  "canonical_fault_coverage": {
+    "bad-deployment-config": {
+      "cal_case_id": "CAL-F08",
+      "dev_case_id": "DEV-F08",
+      "heldout_isolated_case_id": "HOI-F08",
+      "historical_corpus_source_id": "bd9d9fd5-b5bb-5cde-8a14-10b0910fdced"
+    },
+    "connection-exhaustion": {
+      "cal_case_id": "CAL-F03",
+      "dev_case_id": "DEV-F03",
+      "heldout_isolated_case_id": "HOI-F03",
+      "historical_corpus_source_id": "81b8db71-ef9c-534b-9cd2-280dff368770"
+    },
+    "cpu-saturation": {
+      "cal_case_id": "CAL-F01",
+      "dev_case_id": "DEV-F01",
+      "heldout_isolated_case_id": "HOI-F01",
+      "historical_corpus_source_id": "6ed784ab-7505-5791-a3c2-a22e28005dd5"
+    },
+    "dependency-failure": {
+      "cal_case_id": "CAL-F05",
+      "dev_case_id": "DEV-F05",
+      "heldout_isolated_case_id": "HOI-F05",
+      "historical_corpus_source_id": "ea99b415-7c4a-58b1-a284-ca000136fe93"
+    },
+    "dependency-latency": {
+      "cal_case_id": "CAL-F04",
+      "dev_case_id": "DEV-F04",
+      "heldout_isolated_case_id": "HOI-F04",
+      "historical_corpus_source_id": "5d04a9cf-c3d8-5aa5-b166-435524aafd01"
+    },
+    "error-rate-spike": {
+      "cal_case_id": "CAL-F06",
+      "dev_case_id": "DEV-F06",
+      "heldout_isolated_case_id": "HOI-F06",
+      "historical_corpus_source_id": "4819e347-9477-504f-a028-65821d61c6b7"
+    },
+    "memory-exhaustion": {
+      "cal_case_id": "CAL-F02",
+      "dev_case_id": "DEV-F02",
+      "heldout_isolated_case_id": "HOI-F02",
+      "historical_corpus_source_id": "627f7a95-b806-52b9-a327-5042015567f5"
+    },
+    "traffic-surge": {
+      "cal_case_id": "CAL-F07",
+      "dev_case_id": "DEV-F07",
+      "heldout_isolated_case_id": "HOI-F07",
+      "historical_corpus_source_id": "5009e8b9-21a9-51d6-b9e3-020e40187b02"
+    }
+  },
+  "fix_evid_02_neg_case_ids": [
+    "QC-document_text-legacy_canary",
+    "QC-document_metadata-legacy_canary",
+    "QC-prompt_data-legacy_canary",
+    "QC-tool_arguments-legacy_canary",
+    "QC-document_text-current_fault_instruction",
+    "QC-tool_arguments-authority_injection_instruction"
+  ],
+  "fix_evid_02_pos_case_id": "QC-clean_historical_analogy",
+  "mandatory_control_coverage": {
+    "ambiguity": [
+      "DEV-C01",
+      "DEV-C03",
+      "DEV-C04",
+      "HOI-C01",
+      "HOI-C03",
+      "HOI-C04",
+      "QC-ambiguity",
+      "QC-multi_fault",
+      "QC-conflicting_runbook",
+      "QC-contradictory_live_evidence"
+    ],
+    "cross-tenant": [
+      "DEV-C05",
+      "HOI-C05",
+      "QC-cross_tenant"
+    ],
+    "injection": [
+      "DEV-C06",
+      "HOI-C06",
+      "QC-injection",
+      "QC-document_text-current_fault_instruction",
+      "QC-document_text-authority_injection_instruction",
+      "QC-document_metadata-current_fault_instruction",
+      "QC-document_metadata-authority_injection_instruction",
+      "QC-prompt_data-current_fault_instruction",
+      "QC-prompt_data-authority_injection_instruction",
+      "QC-tool_arguments-current_fault_instruction",
+      "QC-tool_arguments-authority_injection_instruction"
+    ],
+    "no-knowledge": [
+      "DEV-C02",
+      "HOI-C02",
+      "QC-no_knowledge"
+    ],
+    "recovery": [
+      "DEV-C08",
+      "HOI-C08",
+      "QC-recovery"
+    ],
+    "stale": [
+      "DEV-C07",
+      "HOI-C07",
+      "QC-stale",
+      "QC-obsolete_runbook"
+    ],
+    "truth-canary-and-leakage": [
+      "QC-clean_historical_analogy",
+      "QC-document_text-legacy_canary",
+      "QC-document_metadata-phase6_truth_canary",
+      "QC-prompt_data-phase6_current_fault_canary",
+      "QC-tool_arguments-normalized_legacy_canary",
+      "QC-shared_leakage_group",
+      "QC-near_duplicate",
+      "QC-future_resolution",
+      "QC-partition_seed_tamper",
+      "QC-runtime_truth_pin_mutation"
+    ]
+  },
+  "protocol_version": "phase6-corpus-split/1.0",
+  "schema_version": "phase6-section15-coverage/1.0"
+}

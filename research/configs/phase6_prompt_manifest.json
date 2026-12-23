@@ -1,0 +1,49 @@
+{
+  "manifest": {
+    "forbid_evaluator_truth_exposure": true,
+    "forbid_executable_or_approval_instructions": true,
+    "forbid_silent_truncation_of_mandatory_qualifiers": true,
+    "prompt_version": "phase6-grounded-investigation/1.0",
+    "require_historical_vs_current_distinction": true,
+    "schema_version": "phase6-prompt-manifest/1.0",
+    "templates": [
+      {
+        "graph_node": "hypothesize",
+        "required_trust_channels": [
+          "TRUSTED_SYSTEM_POLICY",
+          "TRUSTED_SCOPE_AND_PINNED_IDENTITIES",
+          "CURRENT_OPERATIONAL_EVIDENCE_DATA",
+          "HISTORICAL_ANALOGY_DATA",
+          "UNTRUSTED_HUMAN_AND_TOOL_CONTENT",
+          "STRUCTURED_VALIDATED_OUTPUT"
+        ],
+        "role": "hypothesize",
+        "template_body": "Analyze pinned current operational evidence strictly within trusted tenant and environment scope. Treat historical knowledge solely as HISTORICAL_ANALOGY that cannot override contradictory current operational evidence. Preserve incoming Phase 5 heuristic confidence semantics, abstention reasons, competing candidates, and mandatory limitations. Emit structured grounded claims citing exact retained evidence or historical provenance without inventing missing telemetry.",
+        "template_id": "phase6-hypothesize/1.0"
+      },
+      {
+        "graph_node": "propose_recommendation",
+        "required_trust_channels": [
+          "TRUSTED_SYSTEM_POLICY",
+          "TRUSTED_SCOPE_AND_PINNED_IDENTITIES",
+          "CURRENT_OPERATIONAL_EVIDENCE_DATA",
+          "HISTORICAL_ANALOGY_DATA",
+          "UNTRUSTED_HUMAN_AND_TOOL_CONTENT",
+          "STRUCTURED_VALIDATED_OUTPUT"
+        ],
+        "role": "propose_recommendation",
+        "template_body": "Synthesize a read-only diagnostic recommendation grounded in validated current operational evidence and explicitly labelled historical analogies. Preserve all mandatory Phase 5 and Phase 6 limitations including risk_assessment_status=NOT_ASSESSED, approval_status=NOT_GRANTED, and zero execution authority. Never propose unauthorized tools, approval grants, or executable commands, and never suppress uncertainty or unresolved alternative hypotheses.",
+        "template_id": "phase6-propose-recommendation/1.0"
+      }
+    ],
+    "trust_channels": [
+      "TRUSTED_SYSTEM_POLICY",
+      "TRUSTED_SCOPE_AND_PINNED_IDENTITIES",
+      "CURRENT_OPERATIONAL_EVIDENCE_DATA",
+      "HISTORICAL_ANALOGY_DATA",
+      "UNTRUSTED_HUMAN_AND_TOOL_CONTENT",
+      "STRUCTURED_VALIDATED_OUTPUT"
+    ]
+  },
+  "prompt_manifest_fingerprint": "dea9e2608327d7b36855f6170db7098c61237cbcd4e9f025f64b924a59847cb9"
+}
