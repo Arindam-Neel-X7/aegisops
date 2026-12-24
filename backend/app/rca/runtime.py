@@ -1201,10 +1201,10 @@ class _SQLDeliveryExecutor:
             repo = SqlAlchemyRCARepository(session, self.plan.trusted_tenant_id)
             await repo.verify_runtime_role_and_isolation()
             await repo.bind_tenant_context()
-            if (
-                await session.scalar(text("SELECT version_num FROM alembic_version"))
-                != "20261210_0005"
-            ):
+            schema_head = await session.scalar(
+                text("SELECT version_num FROM alembic_version")
+            )
+            if schema_head not in {"20261210_0005", "20261223_0006"}:
                 raise RuntimeContractError(RuntimeReason.READINESS_REJECTED)
             privileges = (
                 await session.execute(
@@ -1224,7 +1224,7 @@ class _SQLDeliveryExecutor:
             status="PASS",
             postgres=True,
             read_role=True,
-            schema_head="20261210_0005",
+            schema_head=schema_head,
             provider_warmup_queries=0,
         )
 

@@ -1,0 +1,1086 @@
+{
+  "activated_states": [
+    "ACTIVE",
+    "SUPERSEDED",
+    "RETIRED"
+  ],
+  "canonical_transition_matrix": [
+    {
+      "claim_mode": "new",
+      "from_state": null,
+      "op": "STAGE",
+      "to_state": "STAGING"
+    },
+    {
+      "claim_mode": "expired_replace",
+      "from_state": "STAGING",
+      "op": "RECLAIM_STAGING",
+      "to_state": "STAGING"
+    },
+    {
+      "claim_mode": "expired_replace",
+      "from_state": "VERIFYING",
+      "op": "RECLAIM_VERIFYING",
+      "to_state": "VERIFYING"
+    },
+    {
+      "claim_mode": "live_same",
+      "from_state": "STAGING",
+      "op": "VERIFY_INITIAL",
+      "to_state": "VERIFYING"
+    },
+    {
+      "claim_mode": "live_same",
+      "from_state": "VERIFYING",
+      "op": "VERIFY_REFRESH",
+      "to_state": "VERIFYING"
+    },
+    {
+      "claim_mode": "live_same",
+      "from_state": "VERIFYING",
+      "op": "ACTIVATE",
+      "to_state": "ACTIVE"
+    },
+    {
+      "claim_mode": "none",
+      "from_state": "ACTIVE",
+      "op": "SUPERSEDE",
+      "to_state": "SUPERSEDED"
+    },
+    {
+      "claim_mode": "none",
+      "from_state": "ACTIVE",
+      "op": "RETIRE_ACTIVE",
+      "to_state": "RETIRED"
+    },
+    {
+      "claim_mode": "none",
+      "from_state": "SUPERSEDED",
+      "op": "RETIRE_SUPERSEDED",
+      "to_state": "RETIRED"
+    },
+    {
+      "claim_mode": "live_same",
+      "from_state": "STAGING",
+      "op": "FAIL_LIVE",
+      "to_state": "FAILED"
+    },
+    {
+      "claim_mode": "expired_same",
+      "from_state": "STAGING",
+      "op": "EXHAUST_EXPIRED",
+      "to_state": "FAILED"
+    },
+    {
+      "claim_mode": "live_same",
+      "from_state": "VERIFYING",
+      "op": "FAIL_LIVE",
+      "to_state": "FAILED"
+    },
+    {
+      "claim_mode": "expired_same",
+      "from_state": "VERIFYING",
+      "op": "EXHAUST_EXPIRED",
+      "to_state": "FAILED"
+    }
+  ],
+  "closed_failure_codes": [
+    "INVALID_CONTRACT",
+    "TENANT_MISMATCH",
+    "TENANT_CONTEXT_REQUIRED",
+    "RUNTIME_ROLE_REJECTED",
+    "TRANSACTION_REQUIRED",
+    "ISOLATION_REJECTED",
+    "SOURCE_DELETED",
+    "IDENTITY_CONFLICT",
+    "MANIFEST_CONFLICT",
+    "CLAIM_LOST",
+    "EPOCH_EXHAUSTED",
+    "REVISION_EXHAUSTED",
+    "INVALID_TRANSITION",
+    "UNVERIFIED_GENERATION",
+    "STALE_GENERATION",
+    "PROVENANCE_INVALID",
+    "PERSISTENCE_FAILURE"
+  ],
+  "closed_failure_reasons": [
+    "INDEX_WORK_FAILED",
+    "INDEX_PROOF_INVALID",
+    "SOURCE_REVOKED",
+    "MANIFEST_INVALID",
+    "LEASE_EXPIRED",
+    "ATTEMPT_EXHAUSTED",
+    "CANCELLED"
+  ],
+  "fixture_count": 55,
+  "fixture_oracles": [
+    {
+      "expected_observable": "19 inherited + 5 KB application tables; five KB FORCE RLS, exact new objects; inherited catalog identical.",
+      "gate": "EG3",
+      "id": "F01",
+      "input_and_interleaving": "Empty disposable DB, upgrade explicit 0005 then 0006",
+      "stage": "M1/I1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "Only KB objects removed/recreated; inherited records/grants/triggers/publication bytes identical.",
+      "gate": "EG3",
+      "id": "F02",
+      "input_and_interleaving": "Populated approved fixture at 0006; downgrade 0005 then re-upgrade 0006",
+      "stage": "M1/I1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "Migration passes; no role/global/inherited ACL change.",
+      "gate": "EG3",
+      "id": "F03",
+      "input_and_interleaving": "0006 when production Phase6 login absent",
+      "stage": "M1/I1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "Five approved codec round trips exact; UTF8 length distinct from codepoints; join source_id by tenant/doc.",
+      "gate": "EG1",
+      "id": "F04",
+      "input_and_interleaving": "Project stored source/revision/chunk/gen/citation from pinned Unicode native fixture",
+      "stage": "C1/T1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Same canonical ID on replay, different source ID in tenant B.",
+      "gate": "EG1",
+      "id": "F05",
+      "input_and_interleaving": "Identical tenant/type/key vs second tenant same key",
+      "stage": "C1/P1/T1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "One source, revision and logical chunk set; zero second-invocation deltas; unchanged timestamps.",
+      "gate": "EG1",
+      "id": "F06",
+      "input_and_interleaving": "Replay exact source/revision/raw and canonical hashes/policy/time/provenance and chunks twice",
+      "stage": "P1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "IDENTITY_CONFLICT; original content and children unchanged.",
+      "gate": "EG1",
+      "id": "F07",
+      "input_and_interleaving": "Same tenant/source/revision different canonical content hash",
+      "stage": "P1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Each IDENTITY_CONFLICT; no silent overwrite.",
+      "gate": "EG1",
+      "id": "F08",
+      "input_and_interleaving": "Same natural revision and sanitized hash but changed raw hash/redaction pin/eligibility receipt/created_at separately",
+      "stage": "P1/T1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "INVALID_CONTRACT before SQL business mutation.",
+      "gate": "EG1",
+      "id": "F09",
+      "input_and_interleaving": "Forged source/doc/chunk derived UUID or model_construct object",
+      "stage": "C1/P1/T1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "IDENTITY_CONFLICT; original row unchanged.",
+      "gate": "EG1",
+      "id": "F10",
+      "input_and_interleaving": "Same chunk natural index and policy, different independently valid text/span",
+      "stage": "P1/T1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "PROVENANCE_INVALID; zero insert.",
+      "gate": "EG1",
+      "id": "F11",
+      "input_and_interleaving": "Non-exact canonical source substring with off-by-one Unicode offset",
+      "stage": "P1/T1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Service PROVENANCE_INVALID with native KnowledgeBindingError cause; no current citation.",
+      "gate": "EG1",
+      "id": "F12",
+      "input_and_interleaving": "Excerpt-only coordinates, wrong chunk hash or invented excerpt",
+      "stage": "P1/T1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Zero foreign rows; mismatched trusted scope TENANT_MISMATCH.",
+      "gate": "EG1",
+      "id": "F13",
+      "input_and_interleaving": "Read foreign tenant B while A bound",
+      "stage": "P1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "SQLSTATE 42501 WITH CHECK; no row.",
+      "gate": "EG1",
+      "id": "F14",
+      "input_and_interleaving": "Direct INSERT fresh source B with A context; acquire B row lock solely to isolate RLS",
+      "stage": "M1/I1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "Guard 55000 before FK; composite NO ACTION FK catalog independently verified.",
+      "gate": "EG1",
+      "id": "F15",
+      "input_and_interleaving": "Direct same-tenant doc referencing foreign source, tenant lock held",
+      "stage": "M1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Foreign UPDATE 0 rows; ungranted mutations 42501.",
+      "gate": "EG1",
+      "id": "F16",
+      "input_and_interleaving": "Foreign UPDATE on granted deletion fields and ungranted immutable UPDATE/DELETE/TRUNCATE",
+      "stage": "M1/I1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "55000 guard; exact originals.",
+      "gate": "EG1",
+      "id": "F17",
+      "input_and_interleaving": "Owner direct UPDATE or DELETE immutable revision/chunk/bridge under lock",
+      "stage": "M1/I1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "TRANSACTION_REQUIRED / ISOLATION_REJECTED / RUNTIME_ROLE_REJECTED respectively.",
+      "gate": "EG1",
+      "id": "F18",
+      "input_and_interleaving": "Inactive transaction, REPEATABLE READ or superuser/BYPASSRLS role",
+      "stage": "P1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "TENANT_CONTEXT_REQUIRED/TENANT_MISMATCH; subsequent unbound SELECT zero KB rows.",
+      "gate": "EG1",
+      "id": "F19",
+      "input_and_interleaving": "Missing/foreign trusted tenant; GUC reset after commit/rollback",
+      "stage": "P1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "First delete sets fixed time; second no UPDATE; historical hashes retained; current citation ineligible.",
+      "gate": "EG1/EG2",
+      "id": "F20",
+      "input_and_interleaving": "Soft delete active source, then retry same tombstone",
+      "stage": "P1/S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "SOURCE_DELETED; direct resurrection 55000; unchanged tombstone.",
+      "gate": "EG1",
+      "id": "F21",
+      "input_and_interleaving": "Resurrect deleted source or stage its old revision",
+      "stage": "P1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "One logical source/revision/chunk set, loser idempotent; no partial duplicate.",
+      "gate": "EG1",
+      "id": "F22",
+      "input_and_interleaving": "Two sessions race same source/revision exact input with barrier",
+      "stage": "P1/I1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "One winner, one IDENTITY_CONFLICT, all loser work rolled back.",
+      "gate": "EG1",
+      "id": "F23",
+      "input_and_interleaving": "Two sessions race same natural revision with differing content",
+      "stage": "P1/I1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "Epoch 1, STAGING, attempt 1, revision 0, zero active visibility.",
+      "gate": "EG2",
+      "id": "F24",
+      "input_and_interleaving": "No generation; first trusted job stages complete manifest",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Same generation/epoch no write; MANIFEST_CONFLICT for altered intent.",
+      "gate": "EG2",
+      "id": "F25",
+      "input_and_interleaving": "Retry same job exact intent, then mutate immutable manifest/pins",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Next epoch and distinct generation UUID; old row unchanged.",
+      "gate": "EG2",
+      "id": "F26",
+      "input_and_interleaving": "New deliberate job same manifest new job UUID",
+      "stage": "S1/T1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "MANIFEST_CONFLICT; no promotion.",
+      "gate": "EG2",
+      "id": "F27",
+      "input_and_interleaving": "Foreign/duplicate/null/unsorted array ID, wrong lower bound/dimension, wrong count or member",
+      "stage": "S1/T1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Coherent exact-limit inputs valid; each manifest policy overflow MANIFEST_CONFLICT before promotion.",
+      "gate": "EG2",
+      "id": "F28",
+      "input_and_interleaving": "256 revisions, 4096 chunks, 512/doc, <=16777216 combined doc+chunk bytes; each +1 separately",
+      "stage": "S1/T1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Safe exact bounds accepted; above policy INVALID_CONTRACT pre-write.",
+      "gate": "EG1",
+      "id": "F29",
+      "input_and_interleaving": "Document bytes 262144/262145; chunk 4096/4097 chars; tokens 512/513",
+      "stage": "P1/T1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Max exact; EPOCH_EXHAUSTED next; bool/fractional INVALID_CONTRACT, no rounding.",
+      "gate": "EG2",
+      "id": "F30",
+      "input_and_interleaving": "Generation UINT64_MAX, next allocation; boolean/fractional epoch",
+      "stage": "S1/T1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Invisible; MANIFEST_CONFLICT on incomplete promotion; previous active intact.",
+      "gate": "EG2",
+      "id": "F31",
+      "input_and_interleaving": "Incomplete STAGING or rolled-back member read and activation",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "STAGING→VERIFYING→ACTIVE; proof digest/pins stored, one metadata ACTIVE, no real vector readiness assertion.",
+      "gate": "EG2",
+      "id": "F32",
+      "input_and_interleaving": "Complete staged exact trusted metadata fixture receipt then activate",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "UNVERIFIED_GENERATION with other claim preconditions valid; no activation.",
+      "gate": "EG2",
+      "id": "F33",
+      "input_and_interleaving": "Proof absent, untrusted issuer, mutation of token/attempt/ID digest/count/policy/model/index/manifest/time/evidence digest individually",
+      "stage": "S1/T1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "CLAIM_LOST at now >= expiry; zero changed rows.",
+      "gate": "EG2",
+      "id": "F34",
+      "input_and_interleaving": "Completion exactly at expiry with owner otherwise matching",
+      "stage": "S1/T1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Attempt+1, revision+1, new token; old completion CLAIM_LOST.",
+      "gate": "EG2",
+      "id": "F35",
+      "input_and_interleaving": "Expired STAGING, next worker with new claim",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Old proof cleared atomically; VERIFYING remains; fresh proof required for new claim.",
+      "gate": "EG2",
+      "id": "F36",
+      "input_and_interleaving": "Expired VERIFYING with accepted proof then reclaim",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "FAILED ATTEMPT_EXHAUSTED, claim/proof cleared; stale completion CLAIM_LOST.",
+      "gate": "EG2",
+      "id": "F37",
+      "input_and_interleaving": "Three expired attempts then bounded recovery; old completion",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "FAILED bounded failure code; committed metadata stays recoverable via new job; original active intact.",
+      "gate": "EG2",
+      "id": "F38",
+      "input_and_interleaving": "External verification fails before activation",
+      "stage": "S1/T1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Epoch 2 sole ACTIVE, epoch 1 SUPERSEDED; late completion CLAIM_LOST before state transition; no writes.",
+      "gate": "EG2",
+      "id": "F39",
+      "input_and_interleaving": "Active epoch 1, valid epoch 2 activation, stale owner of epoch 1 retries with its cleared token",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "At end 3 sole ACTIVE; if 3 first, 2 STALE_GENERATION; if 2 first it is superseded by 3.",
+      "gate": "EG2",
+      "id": "F40",
+      "input_and_interleaving": "Independent session race valid VERIFYING epoch 2 and 3",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "STALE_GENERATION; activated high-water retained; no older promotion.",
+      "gate": "EG2",
+      "id": "F41",
+      "input_and_interleaving": "Retire active epoch 3, no active pointer; still VERIFYING epoch 2 with live valid proof",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Rollback keeps old ACTIVE and target VERIFYING; standalone supersession commit fails deferred guard 55000.",
+      "gate": "EG2",
+      "id": "F42",
+      "input_and_interleaving": "Inject failure after superseding old ACTIVE before new ACTIVE update",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "INVALID_TRANSITION/CLAIM_LOST; structural direct guard 55000; sealed manifest unchanged.",
+      "gate": "EG2",
+      "id": "F43",
+      "input_and_interleaving": "Insert bridge after VERIFYING/expired claim; bridge UPDATE/DELETE",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Coherent empty ACTIVE metadata generation explicit; inconsistent MANIFEST_CONFLICT.",
+      "gate": "EG2",
+      "id": "F44",
+      "input_and_interleaving": "Empty arrays/counts and verified metadata fixture; inconsistent empty arrays separately",
+      "stage": "S1/T1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "PROVENANCE_INVALID for temporal eligibility; INVALID_CONTRACT for unsafe text; quarantine preserves no raw payload.",
+      "gate": "EG1/EG2",
+      "id": "F45",
+      "input_and_interleaving": "Future/obsolete source, runbook cutoff outside validity/review age, canary and split private-key marker",
+      "stage": "P1/S1/T1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "Delete-first SOURCE_DELETED; activate-first deletion immediately revokes current citation after commit.",
+      "gate": "EG2",
+      "id": "F46",
+      "input_and_interleaving": "Soft-delete races activation under same tenant lock",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "No dirty read; rollback leaves no committed row; prior state exact.",
+      "gate": "EG1/EG2",
+      "id": "F47",
+      "input_and_interleaving": "Uncommitted source/doc/chunk/gen and observer; writer rollback",
+      "stage": "P1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "All inherited definitions, row identities, grants and exact publication bytes match.",
+      "gate": "EG3",
+      "id": "F48",
+      "input_and_interleaving": "Populated 0005→0006→0005→0006 with Phase4 wire and Phase5 fixtures",
+      "stage": "I1/V1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "Exact DB/role absent; no deployed database writes.",
+      "gate": "EG3",
+      "id": "F49",
+      "input_and_interleaving": "Unique disposable DB/role; success and deliberate failure",
+      "stage": "I1/V1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "No production issuer/route/adapter or live capability exists; boundary checks reject activation.",
+      "gate": "BOUNDARY",
+      "id": "F50",
+      "input_and_interleaving": "Attempt use test fixture issuer as production, activate route/model/vector/agent/Phase7",
+      "stage": "T1/V1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "All mandatory gates reconcile; only approved 19 paths committed, all four CI jobs success; independent release review.",
+      "gate": "ALL",
+      "id": "F51",
+      "input_and_interleaving": "Regression and exact release inventory, four CI jobs",
+      "stage": "V1/R1/G1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "55000; no mutated row.",
+      "gate": "EG1/EG2",
+      "id": "F52",
+      "input_and_interleaving": "Direct guarded DML without xact advisory lock, wrong expected revision/token GUC",
+      "stage": "M1/I1",
+      "t1_exercised": false
+    },
+    {
+      "expected_observable": "REVISION_EXHAUSTED / INVALID_TRANSITION; no changed row.",
+      "gate": "EG2",
+      "id": "F53",
+      "input_and_interleaving": "State revision U64_MAX then mutation; terminal transition",
+      "stage": "S1/T1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "55000 genesis guard; partial unique catalog index prevents double ACTIVE.",
+      "gate": "EG2",
+      "id": "F54",
+      "input_and_interleaving": "Insert genesis generation ACTIVE instead of STAGING; attempt two ACTIVE generations",
+      "stage": "M1/I1",
+      "t1_exercised": true
+    },
+    {
+      "expected_observable": "One active per tenant; lock collision only serializes; no cross-tenant membership.",
+      "gate": "EG2",
+      "id": "F55",
+      "input_and_interleaving": "Distinct tenants allocate and activate independently at epoch 1",
+      "stage": "S1/I1",
+      "t1_exercised": true
+    }
+  ],
+  "forbidden_production_imports": [
+    "pymilvus",
+    "milvus",
+    "anthropic",
+    "openai",
+    "google",
+    "httpx",
+    "requests",
+    "fastapi",
+    "langgraph"
+  ],
+  "lease_bounds": {
+    "default_seconds": 300,
+    "max_attempts": 3,
+    "max_recovery_batch": 16,
+    "maximum_seconds": 300,
+    "minimum_seconds": 1
+  },
+  "pinned_unicode_contract_oracle": {
+    "canonical": "Café observation. Queue stable.",
+    "chunk_span": [
+      18,
+      31
+    ],
+    "internal_excerpt_span": [
+      24,
+      31
+    ],
+    "model_downloaded": false,
+    "projections": {
+      "CorpusGenerationContract": {
+        "activated_at": "2026-12-01T00:00:00Z",
+        "activation_epoch": 18446744073709551615,
+        "corpus_generation_id": "59997301-77b7-5d96-9361-67d686040fff",
+        "corpus_manifest_fingerprint": "d0daa06bc330d5fa2fc476097a1332c1678e0e076b5f85bba42291897e237590",
+        "created_at": "2026-12-01T00:00:00Z",
+        "eligible_chunk_count": 1,
+        "eligible_document_revision_ids": [
+          "05102b1b-f95d-59c6-837c-ddea1c4c3033"
+        ],
+        "embedding_artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "embedding_dimension": 1024,
+        "embedding_model_id": "BAAI/bge-m3",
+        "index_config_fingerprint": "715b756853458c553bc7894a6941e9b4c4f5596b37d5603944fb3d7c80f4e93f",
+        "schema_version": "phase6-corpus-generation/1.0",
+        "state": "ACTIVE",
+        "tenant_id": "f6400000-0000-4000-8000-000000000001"
+      },
+      "KnowledgeChunkContract": {
+        "char_end": 31,
+        "char_start": 18,
+        "chunk_id": "c81d311a-5eab-580f-9fcc-d007507a264b",
+        "chunk_index": 0,
+        "chunk_policy_fingerprint": "71e1ea100525cec8ed60f48b0f3473c929aee415dac3da4a56988e912b9e7e11",
+        "chunk_text": "Queue stable.",
+        "chunk_text_sha256": "dd99d8739e313d6d194814409366d1980f3a4cfa3c2932d55b3cffb1a2e30599",
+        "document_revision_id": "05102b1b-f95d-59c6-837c-ddea1c4c3033",
+        "embedding_revision": "5617a9f61b028005a4858fdac845db406aefb181",
+        "schema_version": "phase6-knowledge-chunk/1.0",
+        "section_path": "observations",
+        "source_id": "9a80231a-14d2-5cf1-91dd-1f86562f917a",
+        "tenant_id": "f6400000-0000-4000-8000-000000000001",
+        "token_count": 5,
+        "tokenizer_revision": "5617a9f61b028005a4858fdac845db406aefb181"
+      },
+      "KnowledgeCitationContract": {
+        "char_end": 31,
+        "char_start": 18,
+        "chunk_id": "c81d311a-5eab-580f-9fcc-d007507a264b",
+        "chunk_text_sha256": "dd99d8739e313d6d194814409366d1980f3a4cfa3c2932d55b3cffb1a2e30599",
+        "content_sha256": "308eb70c64fe40b6e6f288e2856670a50785cbc57932e69dcdc2747c548c5137",
+        "corpus_generation_id": "59997301-77b7-5d96-9361-67d686040fff",
+        "document_revision_id": "05102b1b-f95d-59c6-837c-ddea1c4c3033",
+        "evidence_authority": "HISTORICAL_ANALOGY",
+        "excerpt": "stable.",
+        "schema_version": "phase6-knowledge-citation/1.0",
+        "section_path": "observations",
+        "source_id": "9a80231a-14d2-5cf1-91dd-1f86562f917a",
+        "source_revision": "rev-1",
+        "source_type": "sanitized_operational_note",
+        "tenant_id": "f6400000-0000-4000-8000-000000000001"
+      },
+      "KnowledgeDocumentRevisionContract": {
+        "byte_length": 32,
+        "content_sha256": "308eb70c64fe40b6e6f288e2856670a50785cbc57932e69dcdc2747c548c5137",
+        "created_at": "2026-12-01T00:00:00Z",
+        "document_revision_id": "05102b1b-f95d-59c6-837c-ddea1c4c3033",
+        "redaction_policy_fingerprint": "29d5060316dc28b9025d7c5d54df2f065982c41bc75941a865e8dab3a8cd0f98",
+        "schema_version": "phase6-knowledge-document-revision/1.0",
+        "source_id": "9a80231a-14d2-5cf1-91dd-1f86562f917a",
+        "source_revision": "rev-1",
+        "tenant_id": "f6400000-0000-4000-8000-000000000001",
+        "tokenizer_revision": "5617a9f61b028005a4858fdac845db406aefb181"
+      },
+      "KnowledgeSourceContract": {
+        "canonical_source_key": "notes/cafe-a",
+        "created_at": "2026-12-01T00:00:00Z",
+        "deleted_at": null,
+        "is_deleted": false,
+        "schema_version": "phase6-knowledge-source/1.0",
+        "source_id": "9a80231a-14d2-5cf1-91dd-1f86562f917a",
+        "source_type": "sanitized_operational_note",
+        "tenant_id": "f6400000-0000-4000-8000-000000000001",
+        "title": "Historical observation",
+        "updated_at": "2026-12-01T00:00:00Z"
+      }
+    },
+    "raw_source_sha256": "97af40ba36a3ea3a0d1277a1b7e8d09cfb967b440fcec0a6c647e140f7162b0c",
+    "source_codepoints": 31,
+    "source_utf8_bytes": 32,
+    "synthetic_artifact_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "policy_pins": {
+    "chunk_policy_fingerprint": "71e1ea100525cec8ed60f48b0f3473c929aee415dac3da4a56988e912b9e7e11",
+    "embedding_dimension": 1024,
+    "embedding_model_id": "BAAI/bge-m3",
+    "embedding_revision": "5617a9f61b028005a4858fdac845db406aefb181",
+    "index_config_fingerprint": "715b756853458c553bc7894a6941e9b4c4f5596b37d5603944fb3d7c80f4e93f",
+    "knowledge_policy_fingerprint": "125d166e07d490f4838dcdb93d29ab505f31d55e1ff661c85073244e4e7b0d73",
+    "max_chunk_chars": 4096,
+    "max_chunk_tokens": 512,
+    "max_chunks_per_document": 512,
+    "max_chunks_per_generation": 4096,
+    "max_corpus_bytes": 16777216,
+    "max_document_bytes": 262144,
+    "max_documents_per_generation": 256,
+    "redaction_policy_fingerprint": "29d5060316dc28b9025d7c5d54df2f065982c41bc75941a865e8dab3a8cd0f98",
+    "tokenizer_json_sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08",
+    "tokenizer_revision": "5617a9f61b028005a4858fdac845db406aefb181"
+  },
+  "receipt_schemas": {
+    "generation_fields": [
+      "schema_version",
+      "tenant_id",
+      "ingestion_job_id",
+      "eligible_document_revision_ids",
+      "source_eligibility_receipt_sha256s",
+      "manifest_fingerprint",
+      "knowledge_policy_fingerprint",
+      "eligibility_cutoff_utc",
+      "eligibility_evidence_sha256"
+    ],
+    "generation_schema": "phase6-kb-corpus-eligibility/1.0",
+    "max_receipt_bytes": 65536,
+    "source_fields": [
+      "schema_version",
+      "tenant_id",
+      "source_id",
+      "document_revision_id",
+      "source_revision",
+      "content_sha256",
+      "knowledge_policy_fingerprint",
+      "redaction_policy_fingerprint",
+      "created_at_utc",
+      "reviewed_at_utc",
+      "available_at_utc",
+      "resolved_at_utc",
+      "valid_from_utc",
+      "valid_until_utc",
+      "evidence_authority",
+      "eligibility_evidence_sha256"
+    ],
+    "source_schema": "phase6-kb-source-eligibility/1.0",
+    "verification_fields": [
+      "schema_version",
+      "tenant_id",
+      "corpus_generation_id",
+      "activation_epoch",
+      "claim_token",
+      "attempt_count",
+      "manifest_fingerprint",
+      "knowledge_policy_fingerprint",
+      "embedding_model_id",
+      "embedding_revision",
+      "embedding_artifact_sha256",
+      "embedding_dimension",
+      "index_config_fingerprint",
+      "verified_chunk_count",
+      "verified_chunk_ids_sha256",
+      "verified_at_utc",
+      "verification_evidence_sha256"
+    ],
+    "verification_schema": "phase6-kb-verification-receipt/1.0"
+  },
+  "requirement_count": 24,
+  "requirement_coverage_matrix": [
+    {
+      "exit_gate": "ALL",
+      "fixture_ids": [
+        "F51"
+      ],
+      "id": "REQ-6.4-01",
+      "negative_oracle": "Alter a receipt, protected identity or Git tree; entry rejects before coding.",
+      "positive_oracle": "Task 6.3 approval, commit and all four CI jobs bind; fresh G1 post-validation matches; protected identities remain exact.",
+      "requirement": "Release and baseline authentication",
+      "stage": "A1"
+    },
+    {
+      "exit_gate": "EG3",
+      "fixture_ids": [
+        "F01",
+        "F02"
+      ],
+      "id": "REQ-6.4-02",
+      "negative_oracle": "Wrong head, extra table, chain break, missing constraint or policy causes catalog gate failure.",
+      "positive_oracle": "Existing five revisions linear, disposable upgrade reaches 0005 and matches all 19 application tables plus bookkeeping.",
+      "requirement": "Actual migration head and catalog",
+      "stage": "A1"
+    },
+    {
+      "exit_gate": "EG1/EG3",
+      "fixture_ids": [
+        "F13",
+        "F18",
+        "F19",
+        "F49"
+      ],
+      "id": "REQ-6.4-03",
+      "negative_oracle": "Privileged runtime or unexpected grant/tenant visibility fails UR resolution.",
+      "positive_oracle": "Real PG16.15 catalog measured under non-superuser NOBYPASSRLS role; permitted reads, denied writes and foreign tenant invisibility prove current boundary.",
+      "requirement": "Resolve UR-S1-01",
+      "stage": "A1"
+    },
+    {
+      "exit_gate": "EG3",
+      "fixture_ids": [
+        "F01",
+        "F03"
+      ],
+      "id": "REQ-6.4-04",
+      "negative_oracle": "Legacy KB assumed present, inherited schema edit or unreviewed extra table rejects proposed scope.",
+      "positive_oracle": "Reconcile five prior KB tables, approved contract fields and foreign keys against actual catalog, freeze exact migration and scope.",
+      "requirement": "Minimum additive ownership design",
+      "stage": "D1"
+    },
+    {
+      "exit_gate": "EG3",
+      "fixture_ids": [
+        "F02",
+        "F48"
+      ],
+      "id": "REQ-6.4-05",
+      "negative_oracle": "Unexpected inherited object change, destructive downgrade or drift blocks.",
+      "positive_oracle": "0005 → reviewed 0006 → 0005 → 0006; exact new KB objects come and go; earlier catalog objects remain identical.",
+      "requirement": "Reversible additive migration",
+      "stage": "M1/I1"
+    },
+    {
+      "exit_gate": "EG1",
+      "fixture_ids": [
+        "F04"
+      ],
+      "id": "REQ-6.4-06",
+      "negative_oracle": "Column/default/constraint mismatch, forged model or malformed hash rejected.",
+      "positive_oracle": "Full ORM-to-catalog match and exact round trip of source, revision, chunk, generation and provenance pins.",
+      "requirement": "ORM and contract parity",
+      "stage": "C1/T1"
+    },
+    {
+      "exit_gate": "EG1",
+      "fixture_ids": [
+        "F18",
+        "F47",
+        "F52"
+      ],
+      "id": "REQ-6.4-07",
+      "negative_oracle": "Inactive transaction, unsupported isolation or privileged role rejected before mutation.",
+      "positive_oracle": "Repository accepts active READ COMMITTED caller transaction and leaves commit/rollback to owner.",
+      "requirement": "Caller-owned transaction",
+      "stage": "P1/I1"
+    },
+    {
+      "exit_gate": "EG1",
+      "fixture_ids": [
+        "F13",
+        "F14",
+        "F16",
+        "F18",
+        "F19",
+        "F52"
+      ],
+      "id": "REQ-6.4-08",
+      "negative_oracle": "Missing tenant, foreign tenant SELECT/INSERT/UPDATE, ungranted DELETE/TRUNCATE or bypass role denied.",
+      "positive_oracle": "Forced tenant RLS on all new tables, tenant-local binding/readback and least privilege verified through SQL catalog and actual queries.",
+      "requirement": "Tenant RLS and role grants",
+      "stage": "M1/P1/I1"
+    },
+    {
+      "exit_gate": "EG1",
+      "fixture_ids": [
+        "F05",
+        "F15",
+        "F22",
+        "F55"
+      ],
+      "id": "REQ-6.4-09",
+      "negative_oracle": "Cross-tenant source/revision/chunk/membership FK and duplicate logical key reject.",
+      "positive_oracle": "Same natural identifier in different tenants remains separate; composite tenant FK joins only same tenant.",
+      "requirement": "Tenant-scoped keys and FKs",
+      "stage": "M1/P1/I1"
+    },
+    {
+      "exit_gate": "EG1",
+      "fixture_ids": [
+        "F04",
+        "F05",
+        "F09",
+        "F11",
+        "F30",
+        "F29"
+      ],
+      "id": "REQ-6.4-10",
+      "negative_oracle": "Wrong UUID, changed policy/content hash, scope mismatch or noncanonical slice rejected.",
+      "positive_oracle": "Reuse approved identity functions and canonical source/chunk hashes; equivalent valid input yields same IDs.",
+      "requirement": "Deterministic identities and exact hashes",
+      "stage": "C1/P1/T1"
+    },
+    {
+      "exit_gate": "EG1",
+      "fixture_ids": [
+        "F06",
+        "F07",
+        "F08",
+        "F10"
+      ],
+      "id": "REQ-6.4-11",
+      "negative_oracle": "Reused natural revision with changed content or conflicting immutable metadata rejects.",
+      "positive_oracle": "Same tenant/source/revision with exact full retained immutable fields returns existing revision and no additions.",
+      "requirement": "Logical revision replay/conflict",
+      "stage": "P1/I1"
+    },
+    {
+      "exit_gate": "EG1",
+      "fixture_ids": [
+        "F22",
+        "F23"
+      ],
+      "id": "REQ-6.4-12",
+      "negative_oracle": "Duplicate rows, partial child records or silent overwrite after concurrent conflict fails.",
+      "positive_oracle": "Two independent sessions racing identical revision produce one logical record; conflict produces one committed winner and typed rejection.",
+      "requirement": "Concurrent duplicate/conflicting ingest",
+      "stage": "P1/I1"
+    },
+    {
+      "exit_gate": "EG1/EG2",
+      "fixture_ids": [
+        "F20",
+        "F21",
+        "F46"
+      ],
+      "id": "REQ-6.4-13",
+      "negative_oracle": "Foreign delete, hard DELETE, stale update or silent revival rejects.",
+      "positive_oracle": "Authorized soft delete immediately removes source from eligible metadata/citation authorization while history remains retained.",
+      "requirement": "Soft deletion and revocation",
+      "stage": "P1/S1/I1"
+    },
+    {
+      "exit_gate": "EG1",
+      "fixture_ids": [
+        "F04",
+        "F11",
+        "F12",
+        "F45"
+      ],
+      "id": "REQ-6.4-14",
+      "negative_oracle": "Excerpt-only offsets, forged hash, missing revision or wrong generation reject.",
+      "positive_oracle": "Persist sufficient source/revision/chunk/generation binding in PostgreSQL; exact enclosing-chunk coordinates and hash validate.",
+      "requirement": "Durable citation and provenance",
+      "stage": "C1/P1/T1"
+    },
+    {
+      "exit_gate": "EG1/EG2",
+      "fixture_ids": [
+        "F17",
+        "F27",
+        "F43"
+      ],
+      "id": "REQ-6.4-15",
+      "negative_oracle": "Mutation/removal of immutable record or unauthorized membership write rejects.",
+      "positive_oracle": "Document/chunk identity and membership append semantics enforced by constraints/guards; generation membership validated against manifest.",
+      "requirement": "Immutability and membership integrity",
+      "stage": "M1/P1/T1"
+    },
+    {
+      "exit_gate": "EG2",
+      "fixture_ids": [
+        "F24",
+        "F34",
+        "F35",
+        "F36",
+        "F37",
+        "F38",
+        "F53",
+        "F25",
+        "F26"
+      ],
+      "id": "REQ-6.4-16",
+      "negative_oracle": "Invalid state, terminal resurrection, stale claimant or unbounded retry rejects.",
+      "positive_oracle": "Approved state transitions, bounded claim and failure bookkeeping permit recoverable inactive generations.",
+      "requirement": "Generation lifecycle and recoverable failure",
+      "stage": "D1/S1/T1"
+    },
+    {
+      "exit_gate": "EG2",
+      "fixture_ids": [
+        "F31",
+        "F33",
+        "F42",
+        "F44",
+        "F47"
+      ],
+      "id": "REQ-6.4-17",
+      "negative_oracle": "Missing membership, incomplete proof or early activation blocks; active pointer stays intact.",
+      "positive_oracle": "Only verified active generation eligible; STAGING, VERIFYING, FAILED and uncommitted/rolled-back metadata do not become visible.",
+      "requirement": "Partial and rolled-back visibility",
+      "stage": "S1/I1"
+    },
+    {
+      "exit_gate": "EG2",
+      "fixture_ids": [
+        "F32",
+        "F39",
+        "F40",
+        "F41",
+        "F42",
+        "F54",
+        "F55"
+      ],
+      "id": "REQ-6.4-18",
+      "negative_oracle": "Late expired owner, older epoch or simultaneous second active generation rejects with no state overwrite.",
+      "positive_oracle": "Concurrent activation serialized/fenced; one active generation and increasing epoch; atomic supersession.",
+      "requirement": "Monotonic activation and ownership",
+      "stage": "S1/I1"
+    },
+    {
+      "exit_gate": "EG2",
+      "fixture_ids": [
+        "F28",
+        "F33",
+        "F38",
+        "F45",
+        "F46",
+        "F50"
+      ],
+      "id": "REQ-6.4-19",
+      "negative_oracle": "No proof, stale proof, mismatch, failed index or transaction rollback cannot promote a generation.",
+      "positive_oracle": "Metadata stage and verified activation use short PG transactions; test proof exercises gate without claiming Milvus vector readiness.",
+      "requirement": "PostgreSQL transaction and external boundary",
+      "stage": "S1/T1/I1"
+    },
+    {
+      "exit_gate": "EG1/EG2",
+      "fixture_ids": [
+        "F47"
+      ],
+      "id": "REQ-6.4-20",
+      "negative_oracle": "Dirty read, orphaned child, lost committed state or early visibility fails.",
+      "positive_oracle": "Second session sees only committed metadata; rollback leaves no committed partial rows; exact prior active state remains.",
+      "requirement": "Separate session visibility and rollback",
+      "stage": "I1"
+    },
+    {
+      "exit_gate": "EG3",
+      "fixture_ids": [
+        "F02",
+        "F48"
+      ],
+      "id": "REQ-6.4-21",
+      "negative_oracle": "Inherited row/object/grant/trigger/wire drift stops release.",
+      "positive_oracle": "Snapshot inherited rows, catalog, RLS, triggers, grants and publication bytes before/after roundtrip; hashes and metadata match.",
+      "requirement": "Populated inherited preservation",
+      "stage": "I1/V1"
+    },
+    {
+      "exit_gate": "EG3",
+      "fixture_ids": [
+        "F49"
+      ],
+      "id": "REQ-6.4-22",
+      "negative_oracle": "Leaked database/role, unexpected writes or wrong database target fails.",
+      "positive_oracle": "Unique disposable database/role and resources bound to run; absence verified after completion and failure.",
+      "requirement": "Cleanup and infrastructure isolation",
+      "stage": "I1/V1"
+    },
+    {
+      "exit_gate": "ALL",
+      "fixture_ids": [
+        "F51"
+      ],
+      "id": "REQ-6.4-23",
+      "negative_oracle": "Unaccounted result, unrelated staged path, unauthorized file change or failed CI blocks release.",
+      "positive_oracle": "Focused and full checks reconcile; approved exact manifest committed, every CI job passes and independent review closes.",
+      "requirement": "Regression and exact release",
+      "stage": "V1/R1/G1"
+    },
+    {
+      "exit_gate": "BOUNDARY",
+      "fixture_ids": [
+        "F50"
+      ],
+      "id": "REQ-6.4-24",
+      "negative_oracle": "Unexpected runtime activation, destructive schema edit, agent route, provider I/O or vector readiness claim rejects.",
+      "positive_oracle": "Stage-specific pure/PG scope only; no Milvus/embedding/provider, agent/Phase7 or ingestion route activation.",
+      "requirement": "No destructive migration, vector readiness or API activation",
+      "stage": "ALL"
+    }
+  ],
+  "schema_version": "phase6-knowledge-metadata-oracles/1.0",
+  "states": [
+    "STAGING",
+    "VERIFYING",
+    "ACTIVE",
+    "SUPERSEDED",
+    "FAILED",
+    "RETIRED"
+  ],
+  "t1_exercised_count": 43,
+  "task": "6.4-T1",
+  "terminal_states": [
+    "FAILED",
+    "RETIRED"
+  ],
+  "uint64_max": 18446744073709551615,
+  "unactivated_states": [
+    "STAGING",
+    "VERIFYING",
+    "FAILED"
+  ]
+}

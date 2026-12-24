@@ -87,7 +87,7 @@ from app.rca.serialization import serialize_rca_contract
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(scope="module")]
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
-EXPECTED_ALEMBIC_HEAD = "20261210_0005"
+EXPECTED_ALEMBIC_HEAD = "20261223_0006"
 PREVIOUS_ALEMBIC_HEAD = "20261127_0003"
 MAX_UINT64 = 18_446_744_073_709_551_615
 

@@ -158,7 +158,7 @@ SIX_TABLES: tuple[str, ...] = (
 )
 FIVE_INCIDENT_TABLES: tuple[str, ...] = SIX_TABLES[:5]
 ANOMALY_PRODUCER_VERSION = "phase4-anomaly-publisher/1.0"
-EXPECTED_ALEMBIC_HEAD = "20261210_0005"
+EXPECTED_ALEMBIC_HEAD = "20261223_0006"
 
 
 def _utc(iso: str) -> datetime:

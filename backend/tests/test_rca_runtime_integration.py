@@ -203,7 +203,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.asyncio(scope="module")]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DIR = REPO_ROOT / "backend"
-EXPECTED_ALEMBIC_HEAD = "20261210_0005"
+EXPECTED_ALEMBIC_HEAD = "20261223_0006"
 KAFKA_IMAGE = "apache/kafka:3.7.0"
 ENVIRONMENT_NAME = "production"
 OPERATOR_ID = "i1-controlled-operator"

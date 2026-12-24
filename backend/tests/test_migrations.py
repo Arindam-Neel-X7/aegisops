@@ -11,7 +11,7 @@ def test_rca_persistence_migration_is_the_single_alembic_head() -> None:
     config = Config(str(backend_root / "alembic.ini"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["20261210_0005"]
+    assert scripts.get_heads() == ["20261223_0006"]
     assert len(scripts.get_heads()) == 1
 
 

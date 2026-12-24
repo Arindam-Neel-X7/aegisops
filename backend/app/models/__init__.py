@@ -7,6 +7,13 @@ from .incident import (
     IncidentSignalLinkRecord,
     IncidentTimelineEventRecord,
 )
+from .knowledge import (
+    KBChunkRecord,
+    KBCorpusGenerationRecord,
+    KBDocumentRevisionRecord,
+    KBGenerationChunkRecord,
+    KBSourceRecord,
+)
 from .membership import Membership
 from .plan import Plan
 from .rca import (
@@ -31,6 +38,11 @@ __all__ = [
     "IncidentRecord",
     "IncidentSignalLinkRecord",
     "IncidentTimelineEventRecord",
+    "KBChunkRecord",
+    "KBCorpusGenerationRecord",
+    "KBDocumentRevisionRecord",
+    "KBGenerationChunkRecord",
+    "KBSourceRecord",
     "Membership",
     "Plan",
     "RCAAnalysisRecord",

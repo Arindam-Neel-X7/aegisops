@@ -272,14 +272,20 @@ def test_phase6_pep420_and_zero_benchmark_or_live_activation() -> None:
     assert not (BACKEND_APP / "knowledge" / "__init__.py").exists()
     assert not (BACKEND_APP / "agents" / "__init__.py").exists()
 
-    # Exact 8 production modules across app/knowledge and app/agents (zero unapproved modules)
+    # Exact 8 pure modules plus authorized Task 6.4 persistence modules (zero unapproved modules)
     actual_py = sorted(
         [
             *(p.relative_to(BACKEND_APP).as_posix() for p in (BACKEND_APP / "knowledge").glob("*.py")),
             *(p.relative_to(BACKEND_APP).as_posix() for p in (BACKEND_APP / "agents").glob("*.py")),
         ]
     )
-    expected_py = sorted(p.relative_to(BACKEND_APP).as_posix() for _, p, _ in PHASE6_DAG_LAYERS.values())
+    authorized_persistence_py = ["knowledge/repository.py", "knowledge/service.py"]
+    expected_py = sorted(
+        [
+            *(p.relative_to(BACKEND_APP).as_posix() for _, p, _ in PHASE6_DAG_LAYERS.values()),
+            *authorized_persistence_py,
+        ]
+    )
     assert actual_py == expected_py
 
     # Zero live provider spending, zero active primary/fallback model, zero NeMo/Presidio/spaCy activation
