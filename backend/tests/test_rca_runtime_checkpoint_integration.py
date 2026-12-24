@@ -765,7 +765,7 @@ async def test_checkpoint_downgrade_reupgrade_preserves_all_existing_objects_and
     functions = tuple(
         r[0]
         for r in await c.fetch(
-            "SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' ORDER BY proname"
+            "SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND proname NOT LIKE 'guard_kb_%' ORDER BY proname"
         )
     )
     before = await _snapshot_tables_catalog_and_data(

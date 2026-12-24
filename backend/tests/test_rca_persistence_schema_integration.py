@@ -505,7 +505,7 @@ async def _snapshot_tables_catalog_and_data(
         JOIN pg_namespace n ON n.oid = p.pronamespace
         WHERE n.nspname = 'public'
           AND p.proname = ANY($1::text[])
-        ORDER BY p.proname
+        ORDER BY p.proname, pg_get_function_identity_arguments(p.oid)
         """,
         list(functions),
     )
