@@ -39,6 +39,7 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import StrEnum
+import errno
 import hashlib
 import hmac
 import importlib
@@ -1478,7 +1479,16 @@ def _posix_read_regular_file(
                         seg, os.O_RDONLY | o_nofollow | o_cloexec | o_dir, dir_fd=cur_fd
                     )
                 except OSError as exc:
-                    if exc.errno == 40:  # ELOOP
+                    is_link = exc.errno == errno.ELOOP
+                    if exc.errno == errno.ENOTDIR:
+                        # Linux may report ENOTDIR for O_DIRECTORY | O_NOFOLLOW
+                        # on a symlink. Inspect only to classify this rejected open.
+                        try:
+                            is_link = stat.S_ISLNK(os.lstat(seg, dir_fd=cur_fd).st_mode)
+                        except OSError:
+                            # The entry may have disappeared since the failed open.
+                            pass
+                    if is_link:
                         raise _reject(
                             SourceAdmissionRejectionCode.SYMLINK_OR_REPARSE_FORBIDDEN,
                             "POSIX_DIR_SYMLINK_FORBIDDEN",
@@ -1501,12 +1511,12 @@ def _posix_read_regular_file(
                     segments[-1], os.O_RDONLY | o_nofollow | o_cloexec, dir_fd=cur_fd
                 )
             except OSError as exc:
-                if exc.errno in (40, 62):  # ELOOP
+                if exc.errno == errno.ELOOP:
                     raise _reject(
                         SourceAdmissionRejectionCode.SYMLINK_OR_REPARSE_FORBIDDEN,
                         "POSIX_FILE_SYMLINK_FORBIDDEN",
                     ) from exc
-                if exc.errno == 2:  # ENOENT
+                if exc.errno == errno.ENOENT:
                     raise _reject(
                         SourceAdmissionRejectionCode.MISSING_FILE,
                         "SOURCE_FILE_NOT_FOUND",
