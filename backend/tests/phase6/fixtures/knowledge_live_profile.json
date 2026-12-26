@@ -1,0 +1,192 @@
+{
+  "amd_p1_02_locked_versions": {
+    "onnxruntime": "1.32.0",
+    "pymilvus": "2.4.15",
+    "setuptools": "80.10.2",
+    "tokenizers": "0.21.0"
+  },
+  "amd_p1_02_locked_wheels": {
+    "linux_x86_64": [
+      {
+        "file": "onnxruntime-1.32.0-cp311-cp311-manylinux_2_28_x86_64.whl",
+        "package": "onnxruntime",
+        "sha256": "5a34fc4dfeb5a7b4a74c95dcba1e773d722abda720b474edf1b0c419dc6d163d",
+        "version": "1.32.0"
+      },
+      {
+        "file": "pymilvus-2.4.15-py3-none-any.whl",
+        "package": "pymilvus",
+        "sha256": "0601591ce0498315e19e9ac3f4fdd3051102ca87b6ddff5b33849f522288cff7",
+        "version": "2.4.15"
+      },
+      {
+        "file": "setuptools-80.10.2-py3-none-any.whl",
+        "package": "setuptools",
+        "sha256": "95b30ddfb717250edb492926c92b5221f7ef3fbcc2b07579bcd4a27da21d0173",
+        "version": "80.10.2"
+      },
+      {
+        "file": "tokenizers-0.21.0-cp39-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+        "package": "tokenizers",
+        "sha256": "e84ca973b3a96894d1707e189c14a774b701596d579ffc7e69debfc036a61a04",
+        "version": "0.21.0"
+      }
+    ],
+    "win_amd64": [
+      {
+        "file": "onnxruntime-1.32.0-cp311-cp311-win_amd64.whl",
+        "package": "onnxruntime",
+        "sha256": "d7e0c45cc5f456ad7805e6dd256a7662736cda9c2fd17becae194eb3c2f6df72",
+        "version": "1.32.0"
+      },
+      {
+        "file": "pymilvus-2.4.15-py3-none-any.whl",
+        "package": "pymilvus",
+        "sha256": "0601591ce0498315e19e9ac3f4fdd3051102ca87b6ddff5b33849f522288cff7",
+        "version": "2.4.15"
+      },
+      {
+        "file": "setuptools-80.10.2-py3-none-any.whl",
+        "package": "setuptools",
+        "sha256": "95b30ddfb717250edb492926c92b5221f7ef3fbcc2b07579bcd4a27da21d0173",
+        "version": "80.10.2"
+      },
+      {
+        "file": "tokenizers-0.21.0-cp39-abi3-win_amd64.whl",
+        "package": "tokenizers",
+        "sha256": "87841da5a25a3a5f70c102de371db120f41873b854ba65e52bccd57df5a3780c",
+        "version": "0.21.0"
+      }
+    ]
+  },
+  "amd_p1_04_bundle": {
+    "authorization_receipt_sha256": "88c709f9effbc99411f0c79864282331510225f232ab9603bf057de373e2fa3b",
+    "bundle_root_env_var": "KB65_I1_BGE_M3_BUNDLE_ROOT",
+    "cpu_feature_profile": "x86_64-avx2",
+    "deployment_id": "33333333-3333-4000-8000-000000000001",
+    "entries": [
+      {
+        "git_blob_oid": "e6eda1c72da8f9dc30fdd9b69c73d35af3b7a7ad",
+        "is_lfs": false,
+        "relative_path": "config.json",
+        "sha256": "26159e7ad065073448460117eb24b7a4572f6f4e78eadff65dc0a11c052449fa",
+        "size": 687
+      },
+      {
+        "git_blob_oid": "3cdc05e5f550d8bd136f28efcea0ad5e6b4169c8",
+        "is_lfs": false,
+        "relative_path": "onnx/Constant_7_attr__value",
+        "sha256": "cdf16f72c5d07b36484056e601ed9687f78477e5d85cee85a34f2406b7fb5906",
+        "size": 65552
+      },
+      {
+        "git_blob_oid": "aadef53b97586be7cafa2c06837a0bd53f1f1ded",
+        "is_lfs": false,
+        "relative_path": "onnx/config.json",
+        "sha256": "f24afd5de914fba8c668426c43d208a1a54022500c63b2c160be20891686fce8",
+        "size": 698
+      },
+      {
+        "git_blob_oid": "8e9ce19bdaa98360f1c9c87124833df0418feeeb",
+        "is_lfs": true,
+        "relative_path": "onnx/model.onnx",
+        "sha256": "f84251230831afb359ab26d9fd37d5936d4d9bb5d1d5410e66442f630f24435b",
+        "size": 724923
+      },
+      {
+        "git_blob_oid": "cd06d39e2ebd4c7bfa2a48f610c918712dc1243d",
+        "is_lfs": true,
+        "relative_path": "onnx/model.onnx_data",
+        "sha256": "1eebfb28493f67bba03ce0ef64bfdc7fc5a3bd9d7493f818bb1d78cd798416b4",
+        "size": 2266820608
+      },
+      {
+        "git_blob_oid": "b1879d702821e753ffe4245048eee415d54a9385",
+        "is_lfs": false,
+        "relative_path": "special_tokens_map.json",
+        "sha256": "8c785abebea9ae3257b61681b4e6fd8365ceafde980c21970d001e834cf10835",
+        "size": 964
+      },
+      {
+        "git_blob_oid": "c8fd8778874b9aa8bdafaa3bbd760f236d237dd6",
+        "is_lfs": true,
+        "relative_path": "tokenizer.json",
+        "sha256": "21106b6d7dab2952c1d496fb21d5dc9db75c28ed361a05f5020bbba27810dd08",
+        "size": 17098108
+      },
+      {
+        "git_blob_oid": "dc69ac559dcba2694012009aaa108c614541789a",
+        "is_lfs": false,
+        "relative_path": "tokenizer_config.json",
+        "sha256": "a62b2b6784f990259fddef5f16388693a8043be4f69179e6a5257eeb3f9abac4",
+        "size": 444
+      }
+    ],
+    "execution_provider": "CPUExecutionProvider",
+    "expected_companion_digests_win_amd64_cp311": {
+      "embedding_artifact_sha256": "d6d178ba54f1277b0ab602c93cb8a587b80fbeb375ef3c5ecf79316f9ab538ce",
+      "graph_io_signature_digest": "fab5403117d8321e1096f4cbade6d9cd8198c2ea464d085bff2257ef63d8503e",
+      "numeric_rules_digest": "eb259feb823751966a72244914cae0ab8da0263674888e52e2adb04172b056ad",
+      "profile_digest": "b0600d522b375ac47a85853e5eb8646ab71e2cb820f41ca4b2cb200a3e5f3c19"
+    },
+    "expected_graph_io": {
+      "dense_dimension": 1024,
+      "dense_output_name": "token_embeddings",
+      "exposes_dense_cls_vector": true,
+      "input_names": [
+        "input_ids",
+        "attention_mask"
+      ],
+      "output_names": [
+        "token_embeddings",
+        "sentence_embedding"
+      ]
+    },
+    "pooling_rule_id": "FIRST_TOKEN_CLS_DENSE_L2_FP32_LE/1",
+    "profile_id": "kb65-dense-onnx-cpu/1",
+    "repo_id": "BAAI/bge-m3",
+    "revision": "5617a9f61b028005a4858fdac845db406aefb181",
+    "root_tokenizer_only": true,
+    "special_tokens": {
+      "bos_id": 0,
+      "eos_id": 2,
+      "pad_id": 1
+    }
+  },
+  "disposable_identities": {
+    "cluster_id": "44444444-4444-4000-8000-000000000001",
+    "deployment_id": "33333333-3333-4000-8000-000000000001",
+    "primary_tenant_id": "11111111-1111-4000-8000-000000000001",
+    "secondary_tenant_id": "22222222-2222-4000-8000-000000000002"
+  },
+  "governance_notes": {
+    "nb_6_5_i1_01_section_path_disposition": "Frozen Task 6.3/6.4 config.py/repository.py remain untouched; live PG16 admission formats multi-segment slash section_path labels with spaces (' / ') to satisfy repository.py:1753 opaque-line screening while preserving frozen seed files and canonical source text byte-identically."
+  },
+  "isolated_service_env_vars": {
+    "milvus_db_name_env": "KB65_I1_MILVUS_DB",
+    "milvus_token_env": "KB65_I1_MILVUS_TOKEN",
+    "milvus_uri_env": "KB65_I1_MILVUS_URI",
+    "postgres_admin_dsn_env": "KB65_I1_POSTGRES_ADMIN_DSN"
+  },
+  "numeric_tolerances": {
+    "l2_norm_tolerance": "0.0001",
+    "min_reproducibility_cosine": "0.99999",
+    "same_profile_max_abs_diff": "0.00001"
+  },
+  "policy_fingerprints": {
+    "chunk_policy_fingerprint": "71e1ea100525cec8ed60f48b0f3473c929aee415dac3da4a56988e912b9e7e11",
+    "index_config_fingerprint": "715b756853458c553bc7894a6941e9b4c4f5596b37d5603944fb3d7c80f4e93f",
+    "knowledge_policy_fingerprint": "125d166e07d490f4838dcdb93d29ab505f31d55e1ff661c85073244e4e7b0d73"
+  },
+  "resource_floors": {
+    "max_batch_sequences": 4,
+    "max_padded_tokens_per_batch": 2048,
+    "max_worker_rss_mib": 4096,
+    "min_available_host_ram_mib": 6144,
+    "min_cache_drive_free_gib": 20,
+    "min_remaining_host_ram_mib": 1536
+  },
+  "schema_version": "phase6-kb65-live-profile/1.0",
+  "searchable_corpus_member": false,
+  "task": "6.5-I1-R1"
+}

@@ -272,14 +272,19 @@ def test_phase6_pep420_and_zero_benchmark_or_live_activation() -> None:
     assert not (BACKEND_APP / "knowledge" / "__init__.py").exists()
     assert not (BACKEND_APP / "agents" / "__init__.py").exists()
 
-    # Exact 8 pure modules plus authorized Task 6.4 persistence modules (zero unapproved modules)
+    # Exact 8 pure modules plus authorized Task 6.4 persistence and Task 6.5-C1/E1 knowledge modules
     actual_py = sorted(
         [
             *(p.relative_to(BACKEND_APP).as_posix() for p in (BACKEND_APP / "knowledge").glob("*.py")),
             *(p.relative_to(BACKEND_APP).as_posix() for p in (BACKEND_APP / "agents").glob("*.py")),
         ]
     )
-    authorized_persistence_py = ["knowledge/repository.py", "knowledge/service.py"]
+    authorized_persistence_py = [
+        "knowledge/embeddings.py",
+        "knowledge/ingestion.py",
+        "knowledge/repository.py",
+        "knowledge/service.py",
+    ]
     expected_py = sorted(
         [
             *(p.relative_to(BACKEND_APP).as_posix() for _, p, _ in PHASE6_DAG_LAYERS.values()),

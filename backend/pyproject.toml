@@ -34,6 +34,15 @@ types-passlib = "^1.0.4"
 types-python-jose = { version = "^3.3.0", optional = true }
 types-redis = "^4.5.5"
 
+[tool.poetry.group.vector]
+optional = true
+
+[tool.poetry.group.vector.dependencies]
+pymilvus = "2.4.15"
+onnxruntime = "1.32.0"
+tokenizers = "0.21.0"
+setuptools = ">=69.0.0,<81.0.0"
+
 [tool.mypy]
 python_version = "3.11"
 warn_return_any = true
@@ -53,6 +62,7 @@ ignore_missing_imports = true
 asyncio_mode = "strict"
 markers = [
     "integration: marks tests requiring live external telemetry services (Kafka, VictoriaMetrics, OpenSearch)",
+    "vector_integration: marks live BGE-M3 ONNX + Milvus 2.4.5 + PostgreSQL 16 integration tests requiring optional --with vector dependencies and local pinned weights",
 ]
 
 [build-system]

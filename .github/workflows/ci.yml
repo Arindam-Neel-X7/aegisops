@@ -317,7 +317,7 @@ jobs:
         working-directory: .
 
       - name: Run telemetry integration tests
-        run: poetry run pytest tests -q -m integration
+        run: poetry run pytest tests -q -m "integration and not vector_integration"
 
       - name: Telemetry diagnostics on failure
         if: failure()
