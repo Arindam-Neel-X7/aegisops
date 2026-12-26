@@ -49,6 +49,7 @@ from pathlib import Path
 import re
 import stat
 import struct
+import sys
 import time
 from typing import Any, Literal, Protocol
 import unicodedata
@@ -1115,7 +1116,7 @@ def detect_compressed_archive_magic(raw_bytes: bytes) -> str | None:
 # ============================================================================
 
 
-if os.name == "nt":
+if sys.platform == "win32":
     _FILE_ATTRIBUTE_DIRECTORY = 0x00000010
     _FILE_ATTRIBUTE_DEVICE = 0x00000040
     _FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400
@@ -1585,7 +1586,7 @@ class OSLocalFileReader:
     """Default OS no-follow bounded file reader enforcing root, handle, and link invariants."""
 
     def verify_root(self, approved_root: Path) -> None:
-        if os.name == "nt":
+        if sys.platform == "win32":
             handle, _info, _final = _win_open_dir_nofollow(approved_root)
             _kernel32.CloseHandle(handle)
         else:
@@ -1599,7 +1600,7 @@ class OSLocalFileReader:
         max_bytes: int,
     ) -> BoundedFileReadResult:
         validated = validate_relative_source_path(relative_file)
-        if os.name == "nt":
+        if sys.platform == "win32":
             return _win_read_regular_file(approved_root, validated, max_bytes=max_bytes)
         return _posix_read_regular_file(approved_root, validated, max_bytes=max_bytes)
 
@@ -3256,13 +3257,14 @@ class OfflineBgeM3TokenizerAdapter:
         parent_dir = tokenizer_json_path.parent
         file_name = tokenizer_json_path.name
         try:
-            read_res = (
-                _win_read_regular_file(parent_dir, file_name, max_bytes=max_bytes)
-                if os.name == "nt"
-                else _posix_read_regular_file(
+            if sys.platform == "win32":
+                read_res = _win_read_regular_file(
                     parent_dir, file_name, max_bytes=max_bytes
                 )
-            )
+            else:
+                read_res = _posix_read_regular_file(
+                    parent_dir, file_name, max_bytes=max_bytes
+                )
         except SourceAdmissionError as exc:
             if exc.record.rejection_code in {
                 SourceAdmissionRejectionCode.MISSING_FILE,
