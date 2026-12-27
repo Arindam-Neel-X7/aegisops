@@ -283,6 +283,7 @@ def test_phase6_pep420_and_zero_benchmark_or_live_activation() -> None:
         "knowledge/embeddings.py",
         "knowledge/ingestion.py",
         "knowledge/repository.py",
+        "knowledge/retrieval.py",
         "knowledge/service.py",
     ]
     expected_py = sorted(

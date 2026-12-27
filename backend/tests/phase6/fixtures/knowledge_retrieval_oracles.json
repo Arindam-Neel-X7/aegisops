@@ -1,0 +1,518 @@
+{
+  "adversarial_mutation_cases": [
+    {
+      "case_id": "ADV-01-DUPLICATE-PAGE-IDENTICAL",
+      "category": "deduplication",
+      "expected_duplicate_count": 1,
+      "expected_hits": 2,
+      "expected_outcome": "HIT"
+    },
+    {
+      "case_id": "ADV-02-DUPLICATE-PAGE-CONFLICTING",
+      "category": "malformed_provider",
+      "expected_hits": 0,
+      "expected_outcome": "INVALID_RESPONSE"
+    },
+    {
+      "case_id": "ADV-03-CHANGED-PG-CHUNK-HASH",
+      "category": "tampered_hash",
+      "expected_hits": 0,
+      "expected_outcome": "INVALID_RESPONSE"
+    },
+    {
+      "case_id": "ADV-04-PAIRED-VECTOR-AND-SHA-SWAP",
+      "category": "tampered_vector",
+      "expected_hits": 0,
+      "expected_outcome": "INVALID_RESPONSE"
+    },
+    {
+      "case_id": "ADV-05-SPOOFED-COSINE-SCORE",
+      "category": "tampered_score",
+      "expected_hits": 0,
+      "expected_outcome": "INVALID_RESPONSE"
+    },
+    {
+      "case_id": "ADV-06-STALE-GENERATION-PRECHECK",
+      "category": "stale_generation",
+      "expected_hits": 0,
+      "expected_outcome": "STALE_GENERATION"
+    },
+    {
+      "case_id": "ADV-07-STALE-GENERATION-MID-QUERY",
+      "category": "stale_generation",
+      "expected_hits": 0,
+      "expected_outcome": "STALE_GENERATION"
+    },
+    {
+      "case_id": "ADV-08-TENANT-MISMATCH-PRE-IO",
+      "category": "tenant_isolation",
+      "expected_hits": 0,
+      "expected_outcome": "SCOPE_DENIED"
+    },
+    {
+      "case_id": "ADV-09-TENANT-MISMATCH-MILVUS-ROW",
+      "category": "tenant_isolation",
+      "expected_hits": 0,
+      "expected_outcome": "INVALID_RESPONSE"
+    },
+    {
+      "case_id": "ADV-10-TENANT-MISMATCH-PG-SNAPSHOT",
+      "category": "tenant_isolation",
+      "expected_hits": 0,
+      "expected_outcome": "INVALID_RESPONSE"
+    },
+    {
+      "case_id": "ADV-11-MALFORMED-NONFINITE-SCORES",
+      "category": "malformed_provider",
+      "expected_hits": 0,
+      "expected_outcome": "INVALID_RESPONSE"
+    },
+    {
+      "case_id": "ADV-12-MALFORMED-DIM-METRIC-OVERSIZED",
+      "category": "malformed_provider",
+      "expected_hits": 0,
+      "expected_outcome": "INVALID_RESPONSE"
+    },
+    {
+      "case_id": "ADV-13-MALFORMED-REPEATED-CURSOR",
+      "category": "malformed_provider",
+      "expected_hits": 0,
+      "expected_outcome": "INVALID_RESPONSE"
+    },
+    {
+      "case_id": "ADV-14-ORPHANED-VECTOR",
+      "category": "integrity",
+      "expected_hits": 0,
+      "expected_outcome": "INVALID_RESPONSE"
+    },
+    {
+      "case_id": "ADV-15-PROVIDER-TIMEOUT-AT-CAP",
+      "category": "timeout",
+      "expected_hits": 0,
+      "expected_outcome": "PROVIDER_TIMEOUT"
+    },
+    {
+      "case_id": "ADV-16-PROVIDER-UNAVAILABLE",
+      "category": "outage",
+      "expected_hits": 0,
+      "expected_outcome": "PROVIDER_UNAVAILABLE"
+    },
+    {
+      "case_id": "ADV-17-EMPTY-CORPUS-NO-CONFIDENCE-UPLIFT",
+      "category": "missing_evidence",
+      "expected_hits": 0,
+      "expected_outcome": "EMPTY_CORPUS"
+    },
+    {
+      "case_id": "ADV-18-NO-RELEVANT-HIT-NO-CONFIDENCE-UPLIFT",
+      "category": "missing_evidence",
+      "expected_hits": 0,
+      "expected_outcome": "NO_RELEVANT_HIT"
+    },
+    {
+      "case_id": "ADV-19-SEARCH-INCOMPLETE-UNPROVEN-CAP",
+      "category": "missing_evidence",
+      "expected_hits": 0,
+      "expected_outcome": "SEARCH_INCOMPLETE"
+    },
+    {
+      "case_id": "ADV-20-FIRST-CITATION-OVER-BYTE-BUDGET",
+      "category": "missing_evidence",
+      "expected_hits": 0,
+      "expected_outcome": "SEARCH_INCOMPLETE"
+    }
+  ],
+  "computed_with_zero_production_helpers": true,
+  "continuous_float32_rounding_cases": [
+    {
+      "case_id": "T1-RND-01-BELOW-1998",
+      "expected_mapped_score": "0.5999",
+      "qualifies_at_0_6000": false,
+      "raw_cosine": "0.1998"
+    },
+    {
+      "case_id": "T1-RND-02-HALF-EVEN-UP-1999",
+      "expected_mapped_score": "0.6000",
+      "qualifies_at_0_6000": true,
+      "raw_cosine": "0.1999"
+    },
+    {
+      "case_id": "T1-RND-03-EXACT-FLOOR-2000",
+      "expected_mapped_score": "0.6000",
+      "qualifies_at_0_6000": true,
+      "raw_cosine": "0.2000"
+    },
+    {
+      "case_id": "T1-RND-04-HALF-EVEN-DOWN-2001",
+      "expected_mapped_score": "0.6000",
+      "qualifies_at_0_6000": true,
+      "raw_cosine": "0.2001"
+    },
+    {
+      "case_id": "T1-RND-05-HALF-EVEN-UP-2003",
+      "expected_mapped_score": "0.6002",
+      "qualifies_at_0_6000": true,
+      "raw_cosine": "0.2003"
+    },
+    {
+      "case_id": "T1-RND-06-CONT-80026",
+      "expected_mapped_score": "0.9001",
+      "qualifies_at_0_6000": true,
+      "raw_cosine": "0.80026"
+    },
+    {
+      "case_id": "T1-RND-07-CONT-20014",
+      "expected_mapped_score": "0.6001",
+      "qualifies_at_0_6000": true,
+      "raw_cosine": "0.20014"
+    },
+    {
+      "case_id": "T1-RND-08-CONT-59996",
+      "expected_mapped_score": "0.8000",
+      "qualifies_at_0_6000": true,
+      "raw_cosine": "0.59996"
+    },
+    {
+      "case_id": "T1-RND-09-CONT-99994",
+      "expected_mapped_score": "1.0000",
+      "qualifies_at_0_6000": true,
+      "raw_cosine": "0.99994"
+    },
+    {
+      "case_id": "T1-RND-10-NEAR-LOWER",
+      "expected_mapped_score": "0.0000",
+      "qualifies_at_0_6000": false,
+      "raw_cosine": "-0.9999"
+    }
+  ],
+  "held_out_labels_present": false,
+  "numerical_tolerance": "0.0001",
+  "policy_floor": "0.6000",
+  "query_vector": {
+    "dimension": 1024,
+    "fp32_l2_norm": "1.000000",
+    "fp32_le_sha256": "f7e4b7df98e2b9533216f4a9c1261224bda07083b93fe9357ea76c0f83477cee",
+    "prefix_exact": [
+      "1",
+      "0",
+      "0",
+      "0"
+    ],
+    "prefix_fp32": [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "schema_version": "phase6-task-6.6-t1-independent-oracles/1.0",
+  "score_formula": "(raw_cosine + 1) / 2, ROUND_HALF_EVEN to 4 decimal places",
+  "task": "6.6-T1",
+  "tie_break_order": [
+    "similarity_score_desc",
+    "chunk_id_canonical_uuid_asc",
+    "document_revision_id_canonical_uuid_asc"
+  ],
+  "tiny_vector_exact_corpus": [
+    {
+      "case_id": "T1-VEC-01-IDENTICAL",
+      "char_end": 86,
+      "char_start": 0,
+      "chunk_text": "Historical note T1-01: cache stampede after primary failover caused p99 latency spike.",
+      "chunk_text_sha256": "3340c7ec06ee04239c12af653db513d78d1c3dace7a1664be4ad84704c2ae0f7",
+      "description": "Identical unit vector (1, 0, 0, 0) -> exact cosine 1.0 -> mapped 1.0000",
+      "expected_mapped_score": "1.0000",
+      "fp32_l2_norm": "1.000000",
+      "fp32_observed_cosine": "1.000000000",
+      "prefix_exact": [
+        "1",
+        "0",
+        "0",
+        "0"
+      ],
+      "prefix_fp32": [
+        1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "qualifies_at_0_6000": true,
+      "raw_cosine_exact": "1",
+      "section_path": "Incident / Primary Match",
+      "source_key": "postmortems/t1-vec-01-identical",
+      "source_revision": "rev-t1-01",
+      "source_type": "local_incident_postmortem",
+      "vector_fp32_le_sha256": "f7e4b7df98e2b9533216f4a9c1261224bda07083b93fe9357ea76c0f83477cee"
+    },
+    {
+      "case_id": "T1-VEC-02-TIE-A",
+      "char_end": 82,
+      "char_start": 0,
+      "chunk_text": "Historical runbook T1-02: inspect shard queue depth and worker saturation metrics.",
+      "chunk_text_sha256": "aab9d65a07ceec98d6c64ff46f915de838c3a2b1c579f7d0a954f3b4dc6d9ead",
+      "description": "Pythagorean unit vector (3/5, 4/5, 0, 0) -> exact cosine 0.6 -> mapped 0.8000",
+      "expected_mapped_score": "0.8000",
+      "fp32_l2_norm": "1.000000",
+      "fp32_observed_cosine": "0.600000010",
+      "prefix_exact": [
+        "3/5",
+        "4/5",
+        "0",
+        "0"
+      ],
+      "prefix_fp32": [
+        0.6000000238418579,
+        0.800000011920929,
+        0.0,
+        0.0
+      ],
+      "qualifies_at_0_6000": true,
+      "raw_cosine_exact": "0.6",
+      "section_path": "Runbook / Tie Case A",
+      "source_key": "runbooks/t1-vec-02-tie-a",
+      "source_revision": "rev-t1-02",
+      "source_type": "reviewed_runbook",
+      "vector_fp32_le_sha256": "a903c329c755854044ea4b251b7dfe5b0a41c8618b08368efacf1d4dcc515a60"
+    },
+    {
+      "case_id": "T1-VEC-03-TIE-B",
+      "char_end": 83,
+      "char_start": 0,
+      "chunk_text": "Historical note T1-03: connection pool exhaustion observed during rolling failover.",
+      "chunk_text_sha256": "eb180f678cbd736a253c078815b93160f148b4d0afbaf3928d464943e936889a",
+      "description": "Orthogonal-component Pythagorean unit vector (3/5, 0, 4/5, 0) -> exact tie cosine 0.6 -> mapped 0.8000",
+      "expected_mapped_score": "0.8000",
+      "fp32_l2_norm": "1.000000",
+      "fp32_observed_cosine": "0.600000010",
+      "prefix_exact": [
+        "3/5",
+        "0",
+        "4/5",
+        "0"
+      ],
+      "prefix_fp32": [
+        0.6000000238418579,
+        0.0,
+        0.800000011920929,
+        0.0
+      ],
+      "qualifies_at_0_6000": true,
+      "raw_cosine_exact": "0.6",
+      "section_path": "Incident / Tie Case B",
+      "source_key": "postmortems/t1-vec-03-tie-b",
+      "source_revision": "rev-t1-03",
+      "source_type": "local_incident_postmortem",
+      "vector_fp32_le_sha256": "4cb5265734ee2e40afc0f2513f31f2d43251bcc280b2b6145566dabb23cbbf33"
+    },
+    {
+      "case_id": "T1-VEC-04-EXACT-QUARTER",
+      "char_end": 84,
+      "char_start": 0,
+      "chunk_text": "Historical runbook T1-04: verify read replica lag before escalating alert threshold.",
+      "chunk_text_sha256": "63615bb88a13e847871fc904b2090999b976531da145dcc5d750b5b8e325b9aa",
+      "description": "Exact dyadic unit vector (1/2, sqrt(3)/2, 0, 0) -> cosine 0.5 -> mapped 0.7500",
+      "expected_mapped_score": "0.7500",
+      "fp32_l2_norm": "1.000000",
+      "fp32_observed_cosine": "0.500000007",
+      "prefix_exact": [
+        "1/2",
+        "sqrt(3)/2",
+        "0",
+        "0"
+      ],
+      "prefix_fp32": [
+        0.5,
+        0.8660253882408142,
+        0.0,
+        0.0
+      ],
+      "qualifies_at_0_6000": true,
+      "raw_cosine_exact": "0.5",
+      "section_path": "Runbook / Exact 0.5 Cosine",
+      "source_key": "runbooks/t1-vec-04-half-even-odd",
+      "source_revision": "rev-t1-04",
+      "source_type": "reviewed_runbook",
+      "vector_fp32_le_sha256": "5273776b1ea9f7d6ecc9323874d378c34da2109b4e4e82e468085e3b627dfe4a"
+    },
+    {
+      "case_id": "T1-VEC-05-EXACT-EIGHTH",
+      "char_end": 80,
+      "char_start": 0,
+      "chunk_text": "Historical note T1-05: downstream retry storm amplified brief DNS lookup jitter.",
+      "chunk_text_sha256": "359dc08e93b67f21ea2e8506d46e1e5605301666821618ddc9ef70c1dd6b5236",
+      "description": "Exact dyadic unit vector (1/4, sqrt(15)/4, 0, 0) -> cosine 0.25 -> mapped 0.6250",
+      "expected_mapped_score": "0.6250",
+      "fp32_l2_norm": "1.000000",
+      "fp32_observed_cosine": "0.249999993",
+      "prefix_exact": [
+        "1/4",
+        "sqrt(15)/4",
+        "0",
+        "0"
+      ],
+      "prefix_fp32": [
+        0.25,
+        0.9682458639144897,
+        0.0,
+        0.0
+      ],
+      "qualifies_at_0_6000": true,
+      "raw_cosine_exact": "0.25",
+      "section_path": "Incident / Exact 0.25 Cosine",
+      "source_key": "postmortems/t1-vec-05-half-even-even",
+      "source_revision": "rev-t1-05",
+      "source_type": "local_incident_postmortem",
+      "vector_fp32_le_sha256": "290c2890aff1e93eae300ab83254f76d4c409fcaa3dfedf8c5bc3bbca931a3d6"
+    },
+    {
+      "case_id": "T1-VEC-06-EXACT-THRESHOLD-A",
+      "char_end": 82,
+      "char_start": 0,
+      "chunk_text": "Historical runbook T1-06: check broker partition skew and consumer rebalance logs.",
+      "chunk_text_sha256": "2efea5fa690abb7284639fb6fa19b4788dc4cbc5474122e69bfad1f9816c4107",
+      "description": "Exact inclusive floor (1/5, 2/5, 2/5, 4/5) -> cosine 0.2 -> mapped 0.6000 (floor tie A)",
+      "expected_mapped_score": "0.6000",
+      "fp32_l2_norm": "1.000000",
+      "fp32_observed_cosine": "0.200000000",
+      "prefix_exact": [
+        "1/5",
+        "2/5",
+        "2/5",
+        "4/5"
+      ],
+      "prefix_fp32": [
+        0.20000000298023224,
+        0.4000000059604645,
+        0.4000000059604645,
+        0.800000011920929
+      ],
+      "qualifies_at_0_6000": true,
+      "raw_cosine_exact": "0.2",
+      "section_path": "Runbook / Exact Floor A",
+      "source_key": "runbooks/t1-vec-06-exact-floor",
+      "source_revision": "rev-t1-06",
+      "source_type": "reviewed_runbook",
+      "vector_fp32_le_sha256": "608e9b19478cc07659e71ff77e689f1eff2bed9472a48a3fc846bff0662dfeb1"
+    },
+    {
+      "case_id": "T1-VEC-07-EXACT-THRESHOLD-B",
+      "char_end": 86,
+      "char_start": 0,
+      "chunk_text": "Historical note T1-07: transient TLS handshake latency correlated with CPU throttling.",
+      "chunk_text_sha256": "896a204211c20c1cf74672d6d3aec2157b52ac0a1d121f20806a3f7baf05da59",
+      "description": "Distinct orthogonal-component exact floor (1/5, 4/5, 2/5, 2/5) -> cosine 0.2 -> mapped 0.6000 (floor tie B)",
+      "expected_mapped_score": "0.6000",
+      "fp32_l2_norm": "1.000000",
+      "fp32_observed_cosine": "0.200000000",
+      "prefix_exact": [
+        "1/5",
+        "4/5",
+        "2/5",
+        "2/5"
+      ],
+      "prefix_fp32": [
+        0.20000000298023224,
+        0.800000011920929,
+        0.4000000059604645,
+        0.4000000059604645
+      ],
+      "qualifies_at_0_6000": true,
+      "raw_cosine_exact": "0.2",
+      "section_path": "Incident / Exact Floor B",
+      "source_key": "postmortems/t1-vec-07-up-to-floor",
+      "source_revision": "rev-t1-07",
+      "source_type": "local_incident_postmortem",
+      "vector_fp32_le_sha256": "d2b017284c395f361a941cc5a2f32733ed501c86a079c09170e8c5faab0b4760"
+    },
+    {
+      "case_id": "T1-VEC-08-JUST-BELOW-FLOOR",
+      "char_end": 88,
+      "char_start": 0,
+      "chunk_text": "Historical note T1-08: unrelated batch report latency during weekend maintenance window.",
+      "chunk_text_sha256": "42396377a2812d3bc472b2f75aa41589dbd3011d26a1161ed8da7fe1583c2126",
+      "description": "Just below floor: cosine 0.1998 -> 0.5999 < 0.6000 -> EXCLUDED",
+      "expected_mapped_score": "0.5999",
+      "fp32_l2_norm": "1.000000",
+      "fp32_observed_cosine": "0.199799999",
+      "prefix_exact": [
+        "0.1998",
+        "sqrt(1 - 0.1998^2)",
+        "0",
+        "0"
+      ],
+      "prefix_fp32": [
+        0.19979999959468842,
+        0.9798367023468018,
+        0.0,
+        0.0
+      ],
+      "qualifies_at_0_6000": false,
+      "raw_cosine_exact": "0.1998",
+      "section_path": "Incident / Below Floor",
+      "source_key": "postmortems/t1-vec-08-below-floor",
+      "source_revision": "rev-t1-08",
+      "source_type": "local_incident_postmortem",
+      "vector_fp32_le_sha256": "6c3d29c34354255efc6ed304d6502904dd1f6d7115cd046588f4ff99978770f3"
+    },
+    {
+      "case_id": "T1-VEC-09-ORTHOGONAL",
+      "char_end": 85,
+      "char_start": 0,
+      "chunk_text": "Historical runbook T1-09: archive cold billing snapshots to read-only object storage.",
+      "chunk_text_sha256": "c5d9cc3daaf58ca50945f4fb9a48fcd4349fc408ccd70be198f1a2dfa0d54a0e",
+      "description": "Orthogonal unit vector (0, 1, 0, 0) -> cosine 0 -> mapped 0.5000 -> EXCLUDED",
+      "expected_mapped_score": "0.5000",
+      "fp32_l2_norm": "1.000000",
+      "fp32_observed_cosine": "0.000000000",
+      "prefix_exact": [
+        "0",
+        "1",
+        "0",
+        "0"
+      ],
+      "prefix_fp32": [
+        0.0,
+        1.0,
+        0.0,
+        0.0
+      ],
+      "qualifies_at_0_6000": false,
+      "raw_cosine_exact": "0",
+      "section_path": "Runbook / Orthogonal",
+      "source_key": "runbooks/t1-vec-09-orthogonal",
+      "source_revision": "rev-t1-09",
+      "source_type": "reviewed_runbook",
+      "vector_fp32_le_sha256": "1725b3072ec95496775e5d8fb2371eb6fafd8390e93f76056b1f308d2e760381"
+    },
+    {
+      "case_id": "T1-VEC-10-OPPOSITE",
+      "char_end": 81,
+      "char_start": 0,
+      "chunk_text": "Historical note T1-10: scheduled certificate calendar reminder completed cleanly.",
+      "chunk_text_sha256": "6bee7564153a341f3658ff11ddbd384c2a36bcf95bc13a0277d97aa385c01400",
+      "description": "Opposite unit vector (-1, 0, 0, 0) -> cosine -1 -> mapped 0.0000 -> EXCLUDED",
+      "expected_mapped_score": "0.0000",
+      "fp32_l2_norm": "1.000000",
+      "fp32_observed_cosine": "-1.000000000",
+      "prefix_exact": [
+        "-1",
+        "0",
+        "0",
+        "0"
+      ],
+      "prefix_fp32": [
+        -1.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "qualifies_at_0_6000": false,
+      "raw_cosine_exact": "-1",
+      "section_path": "Incident / Opposite",
+      "source_key": "postmortems/t1-vec-10-opposite",
+      "source_revision": "rev-t1-10",
+      "source_type": "local_incident_postmortem",
+      "vector_fp32_le_sha256": "9a9ecdc95d8aa5e6782de7053de7b282c162695b5b2a1168448613817dc5147c"
+    }
+  ]
+}
